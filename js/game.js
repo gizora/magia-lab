@@ -4509,7 +4509,8 @@
       const t = spawnEnemy(e.type, new V3(e.x, 0, e.z), 1, Object.assign({}, sc, { hp: sc.hp * hpK }), 'e' + i);
       if (!t) return;
       t.pos.y = 20; t.group.position.y = 20; t.yaw = 0; t.awake = true; t.netPos.copy(t.pos);
-      t.sk = { intro: 4.4, cd: 2.5, strafe: 1, flipT: 5 }; t.skInv = 4.6; t.armsN = 2; t.skPh = 1;
+      t.sk = { intro: 4.4, cd: 2.0, strafe: 1, flipT: 5 }; t.skInv = 4.6; t.armsN = 2; t.skPh = 1;
+      skyIntro(t); // 第53版: 空の巨大な魔法陣とひび
     });
     D.cp = null; D.fieldWon = false; D.fieldT0 = st.time;
     st.spot = null; if (MG.UI && MG.UI.onSpot) MG.UI.onSpot(null);
@@ -4770,6 +4771,7 @@
         core = FX.glowSprite('#ff8a3a', 1.2);
       }
       glow.position.copy(from); core.position.copy(from); scene.add(glow); scene.add(core);
+      if (E.field && i === 0) circleFx(from.clone().addScaledVector(dir0, 1.2), dir0, 3.4, col, 0.7); // 第53版: 魔導王の光球は、手もとの魔法陣から
       D.ebolts.push({ pos: from.clone(), vel: dir.multiplyScalar(E.boss ? 16 : 19), dmg: dmg0 * (E.boss ? 0.8 : 1) * (n > 1 ? 0.7 : 1), life: 3, glow, core, r: E.boss ? 1.2 : 0.7, name: E.label, c1: col });
     }
     AU.cast(E.boltEl || (E.boss ? 'earth' : 'void'));
@@ -5018,17 +5020,23 @@
     }
   }
   // ======================================================================
-  //  第52版: 天の魔導王（草原のボス）
-  //  段階: HP が 66% と 33% を切ると、腕が 2 → 4 → 6 本に増え、技が増える。第3段階で草原が「天の領域」に変わる。
+  //  第52版: 天の魔導王（草原のボス）／第53版: とても強く・魔法陣を増やし・空間が割れる演出
+  //  段階: HP が 66% と 33% を切ると、腕が 2 → 4 → 6 本に増え、技が増える。第3段階で空が割れて「天の領域」に変わる。
   //  段階が変わる間と、登場の間は攻撃が効かない（skInv）。段階は HP から決めるので、仲間の画面でも同じになる。
   //  技は受け持ちが決めて 'bsk' で全員に送る。当たったかは、それぞれの画面で自分について決める（魔弾と同じ）
-  //   swords 光剣の門: 空に魔法陣を並べ、そこから光の剣を撃つ（よけられる）
-  //   orbs   光球: 扇形の魔弾（ふつうの敵と同じ仕組み）
-  //   repel  退けの陣: 近くに寄った人がいると、足もとの大きな陣が少しして弾ける
-  //   rain   星の雨（第2段階から）: 人のまわりの地面に赤い輪が出て、少しして空から光の剣が落ちる
+  //  演出の流れは「ため → 予告（赤い輪・ひび） → 一瞬の静止 → 着弾 → 余韻（焦げ跡・かけら）」にそろえる
+  //   swords 光剣の門: 背中の魔法陣から光の剣（よけられる）
+  //   gate   千陣の門: 空いっぱいに魔法陣を並べ、波のように剣を撃ちこむ
+  //   orbs   光球: 扇形の魔弾（手もとに魔法陣）
+  //   repel  退けの陣: 近くに寄った人がいると、足もとの大きな陣が弾ける
+  //   rain   星の雨（第2段階から）: 人のまわりの地面に赤い輪 → 空から光の剣が落ちる
+  //   cage   包囲陣（第2段階から）: 人のまわりを魔法陣が囲み、四方から剣が飛ぶ（輪の外へ逃げる）
+  //   rift   空間断裂（第2段階から）: 地面と空中に空間のひびが走り、少しして割れる（ひびの線から離れる）
+  //   blink  空間転移（第2段階から・遠いとき）: 空間を割って、相手の近くへ移る
   //   nova   天の環（第3段階）: 地面をはう光の輪が広がる。跳べばよけられる
+  //   judge  天墜（第3段階）: 頭上に三重の巨大な魔法陣 → 光の柱が落ちる（赤い輪の外へ走る）
   // ======================================================================
-  const SKY = { fx: [], tex: null, blade: null };
+  const SKY = { fx: [], tex: null, tex2: null, blade: null, shardGeo: null, faultTex: null };
   const SKY_COL = ['#ffd86a', '#7ad8ff'];
   function skyCircleTex() {
     if (SKY.tex) return SKY.tex;
@@ -5043,21 +5051,105 @@
     });
     return SKY.tex;
   }
+  // 大きな魔法陣（千陣の門の奥・天墜）: 文字の帯と、二重の四角（八芒星）
+  function skyCircleTex2() {
+    if (SKY.tex2) return SKY.tex2;
+    let sd = 4242; const rn = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+    SKY.tex2 = FX.canvasTex(512, 512, (c, w) => {
+      const C = w / 2; c.clearRect(0, 0, w, w); c.strokeStyle = '#ffffff'; c.fillStyle = '#ffffff'; c.lineCap = 'round'; c.lineJoin = 'round';
+      const ring = (r, lw) => { c.lineWidth = lw; c.beginPath(); c.arc(C, C, r, 0, Math.PI * 2); c.stroke(); };
+      ring(250, 9); ring(236, 3); ring(198, 6); ring(186, 2); ring(128, 5); ring(62, 4); ring(40, 2);
+      for (let k = 0; k < 40; k++) { // 文字の帯（記号は毎回ちがう形）
+        const a = (k / 40) * Math.PI * 2; c.save(); c.translate(C + Math.cos(a) * 217, C + Math.sin(a) * 217); c.rotate(a + Math.PI / 2); c.lineWidth = 2.6; c.beginPath();
+        for (let q = 0; q < 3; q++) { const x0 = (rn() - 0.5) * 14, y0 = (rn() - 0.5) * 14; c.moveTo(x0, y0); c.lineTo(x0 + (rn() - 0.5) * 12, y0 + (rn() - 0.5) * 12); }
+        c.stroke(); c.restore();
+      }
+      c.lineWidth = 4.5;
+      [0, Math.PI / 4].forEach((o) => { c.beginPath(); for (let k = 0; k <= 4; k++) { const a = o + (k * Math.PI) / 2, x = C + Math.cos(a) * 186, y = C + Math.sin(a) * 186; if (k) c.lineTo(x, y); else c.moveTo(x, y); } c.stroke(); }); // 八芒星
+      c.lineWidth = 3; c.beginPath(); for (let k = 0; k <= 6; k++) { const a = -Math.PI / 2 + (k * Math.PI * 2) / 6, x = C + Math.cos(a) * 128, y = C + Math.sin(a) * 128; if (k) c.lineTo(x, y); else c.moveTo(x, y); } c.stroke();
+      for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; c.lineWidth = 3; c.beginPath(); c.moveTo(C + Math.cos(a) * 62, C + Math.sin(a) * 62); c.lineTo(C + Math.cos(a) * 128, C + Math.sin(a) * 128); c.stroke(); }
+      for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2 + Math.PI / 8; c.beginPath(); c.arc(C + Math.cos(a) * 186, C + Math.sin(a) * 186, 11, 0, Math.PI * 2); c.lineWidth = 4; c.stroke(); }
+    });
+    return SKY.tex2;
+  }
+  // 地面を走る断層の模様（横長。ぎざぎざの線）
+  function faultTex() {
+    if (SKY.faultTex) return SKY.faultTex;
+    SKY.faultTex = FX.canvasTex(512, 64, (c, w, h) => {
+      h = h || 64; c.clearRect(0, 0, w, h); c.lineCap = 'round'; c.lineJoin = 'round';
+      const pts = []; for (let x = 0; x <= w; x += 16) pts.push([x, h / 2 + (Math.random() - 0.5) * 30]);
+      const line = (lw, col, blur) => { c.shadowColor = '#ffffff'; c.shadowBlur = blur; c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); };
+      line(10, 'rgba(255,255,255,0.35)', 14); line(4, '#ffffff', 6);
+      for (let i = 2; i < pts.length - 2; i += 3) { const [x, y] = pts[i]; c.lineWidth = 2; c.beginPath(); c.moveTo(x, y); c.lineTo(x + (Math.random() - 0.5) * 30, y + (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 14)); c.stroke(); }
+    });
+    return SKY.faultTex;
+  }
   const skyAdd = (o) => { SKY.fx.push(o); return o; };
   function updateSky(dt) { for (let i = SKY.fx.length - 1; i >= 0; i--) { const o = SKY.fx[i]; if (o.upd(dt)) { o.end(); SKY.fx.splice(i, 1); } } }
   function clearSky() { SKY.fx.forEach((o) => o.end()); SKY.fx.length = 0; }
   // 線分 a→b と点 p の距離
   function segDist(a, b, p) { const ab = b.clone().sub(a), L2 = ab.lengthSq(); const k = L2 > 1e-9 ? Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / L2)) : 0; return a.clone().addScaledVector(ab, k).distanceTo(p); }
-  // 魔法陣（normal の向きを向く。life 秒で消える）
-  function circleFx(pos, normal, size, color, life) {
-    const mat = new THREE.MeshBasicMaterial({ map: skyCircleTex(), color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  // 魔法陣（normal の向きを向く。life 秒で消える）。o.big: 大きな魔法陣の模様, o.spin: 回る速さ
+  function circleFx(pos, normal, size, color, life, o) {
+    o = o || {};
+    const mat = new THREE.MeshBasicMaterial({ map: o.big ? skyCircleTex2() : skyCircleTex(), color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat); m.position.copy(pos); m.lookAt(pos.clone().add(normal)); scene.add(m);
     const gl = FX.glowSprite(color, size * 1.1); gl.material = gl.material.clone(); gl.material.opacity = 0; gl.position.copy(pos); scene.add(gl);
-    let t = 0; const sp = Math.random() < 0.5 ? -1.6 : 1.6;
+    let t = 0; const sp = o.spin != null ? o.spin : Math.random() < 0.5 ? -1.6 : 1.6, grow = o.grow || 0.3;
     return skyAdd({
-      upd(dt) { t += dt; const a = Math.min(1, t / 0.3) * Math.min(1, Math.max(0, (life - t) / 0.35)); mat.opacity = a * 0.95; gl.material.opacity = a * 0.45; m.scale.setScalar(0.4 + 0.6 * Math.min(1, t / 0.3)); m.rotateZ(dt * sp); return t >= life; },
+      upd(dt) { t += dt; const a = Math.min(1, t / grow) * Math.min(1, Math.max(0, (life - t) / 0.35)); mat.opacity = a * 0.95; gl.material.opacity = a * (o.glow != null ? o.glow : 0.45); m.scale.setScalar(0.4 + 0.6 * Math.min(1, t / grow)); m.rotateZ(dt * sp); return t >= life; },
       end() { scene.remove(m); scene.remove(gl); m.geometry.dispose(); mat.dispose(); gl.material.dispose(); },
     });
+  }
+  // ガラスのかけら（空間が割れたときに飛び散る）
+  function shardBurst(pos, n, color, speed, size, life) {
+    if (!SKY.shardGeo) { SKY.shardGeo = new THREE.BufferGeometry(); SKY.shardGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0.6, 0, -0.42, -0.3, 0, 0.46, -0.36, 0], 3)); }
+    life = life || 1.1;
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const list = [];
+    for (let i = 0; i < n; i++) {
+      const m = new THREE.Mesh(SKY.shardGeo, mat); m.position.copy(pos); m.scale.setScalar(size * (0.4 + Math.random() * 0.9)); m.rotation.set(rand(0, 6.3), rand(0, 6.3), rand(0, 6.3)); scene.add(m);
+      const v = new V3(rand(-1, 1), rand(-0.4, 1), rand(-1, 1)).normalize().multiplyScalar(speed * rand(0.35, 1));
+      list.push({ m, v, s: new V3(rand(-9, 9), rand(-9, 9), rand(-9, 9)) });
+    }
+    let t = 0;
+    return skyAdd({
+      upd(dt) { t += dt; list.forEach((q) => { q.v.y -= 9 * dt; q.m.position.addScaledVector(q.v, dt); q.m.rotation.x += q.s.x * dt; q.m.rotation.y += q.s.y * dt; q.m.rotation.z += q.s.z * dt; }); mat.opacity = 0.95 * Math.max(0, 1 - t / life); return t >= life; },
+      end() { list.forEach((q) => scene.remove(q.m)); mat.dispose(); },
+    });
+  }
+  // 空間のひび（黒い割れ目と光るふち。少しずつ広がり、最後に割れて飛び散る）
+  function crackFx(pos, normal, size, life, color) {
+    color = color || '#9ad8ff';
+    const g = new THREE.Group(); g.position.copy(pos); g.lookAt(pos.clone().add(normal)); g.rotateZ(rand(0, 6.3)); scene.add(g);
+    const vm = new THREE.MeshBasicMaterial({ map: W.crackTex(true), color: 0x000000, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+    const gm = new THREE.MeshBasicMaterial({ map: W.crackTex(false), color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const geo = new THREE.PlaneGeometry(size, size), v = new THREE.Mesh(geo, vm), gl = new THREE.Mesh(geo, gm); gl.position.z = 0.03; g.add(v, gl);
+    let t = 0, broke = false;
+    return skyAdd({
+      upd(dt) {
+        t += dt; const k = Math.min(1, t / 0.25);
+        g.scale.setScalar(0.25 + 0.75 * k * k);
+        const fl = 0.8 + Math.sin(t * 40) * 0.12 + Math.random() * 0.08;
+        vm.opacity = Math.min(0.9, k) * (broke ? 0 : 1); gm.opacity = k * fl * (broke ? 0 : 1);
+        if (!broke && t >= life) {
+          broke = true;
+          shardBurst(pos, Math.round(10 + size * 2), color, 7 + size, Math.max(0.35, size * 0.12), 1.0);
+          FX.flash(pos, color, 3, size * 2.5, 0.2);
+          AU.impact('ice', Math.min(3, 0.6 + size * 0.2), ap(pos));
+        }
+        return broke;
+      },
+      end() { scene.remove(g); geo.dispose(); vm.dispose(); gm.dispose(); },
+    });
+  }
+  // 空間が割れる（段階が変わるとき・転移・とどめ）: まわりにひびが走って、いっせいに割れる
+  function spaceBreak(c, big, life) {
+    const n = big ? 12 : 7, R = big ? 7 : 4.5;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + rand(-0.3, 0.3), p = new V3(c.x + Math.cos(a) * R * rand(0.6, 1.2), c.y + rand(-2, 3), c.z + Math.sin(a) * R * rand(0.6, 1.2));
+      crackFx(p, new V3(rand(-1, 1), rand(-0.3, 0.3), rand(-1, 1)), big ? rand(5, 9) : rand(3.5, 6), (life || 0.8) + i * 0.025, i % 3 ? '#9ad8ff' : '#ffd86a');
+    }
   }
   // 光の剣（from から to へ飛ぶ。delay 秒後に出る。dmg が 0 なら見た目だけ）
   function swordFx(from, to, speed, dmg, color, delay, onLand) {
@@ -5098,8 +5190,8 @@
   function rainFx(x, z, delay, dmg, color) {
     const y0 = W.heightAt(x, z);
     circleFx(new V3(x, y0 + 0.1, z), UP, 4.8, '#ff7a4a', delay + 0.2);
-    circleFx(new V3(x, 16, z), new V3(0, -1, 0), 3.2, color, delay + 0.5);
-    swordFx(new V3(x, 16, z), new V3(x, y0, z), 80, 0, color, Math.max(0, delay - 0.2));
+    circleFx(new V3(x, 18, z), new V3(0, -1, 0), 3.4, color, delay + 0.5);
+    swordFx(new V3(x, 18, z), new V3(x, y0, z), 90, 0, color, Math.max(0, delay - 0.2));
     let t = 0, fired = false;
     return skyAdd({
       upd(dt) {
@@ -5138,12 +5230,12 @@
   }
   // 天の環（中心から地面をはう光の輪が広がる。輪が通るときに地面にいると当たる＝跳べばよけられる）
   function novaFx(x, z, dmg, delay) {
-    const y0 = W.heightAt(x, z), SP = 15, RMAX = 52;
+    const y0 = W.heightAt(x, z), SP = 17, RMAX = 70;
     const mat = new THREE.MeshBasicMaterial({ color: 0xffd86a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 96), mat); ring.rotation.x = -Math.PI / 2; ring.position.set(x, y0 + 0.25, z); scene.add(ring);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 128), mat); ring.rotation.x = -Math.PI / 2; ring.position.set(x, y0 + 0.25, z); scene.add(ring);
     const wallM = new THREE.MeshBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    const wall = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 96, 1, true), wallM); wall.position.set(x, y0 + 0.45, z); scene.add(wall);
-    circleFx(new V3(x, y0 + 0.12, z), UP, 9, '#ffd86a', delay + 0.3);
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 128, 1, true), wallM); wall.position.set(x, y0 + 0.45, z); scene.add(wall);
+    circleFx(new V3(x, y0 + 0.12, z), UP, 12, '#ffd86a', delay + 0.3, { big: true });
     let t = -delay, R = 0, hit = false, markT = 0;
     return skyAdd({
       upd(dt) {
@@ -5156,56 +5248,169 @@
         const d = Math.hypot(player.pos.x - x, player.pos.z - z);
         if (!hit && dmg && D.alive && d > R0 - 0.4 && d <= R + 0.4 && player.pos.y - W.floorAt(player.pos.x, player.pos.z, player.pos.y) < 0.7) { hit = true; hurtPlayer(dmg, new V3(x, y0 + 0.5, z), RP.ENEMIES.skylord.label); }
         markT -= dt;
-        if (markT <= 0 && W.fieldMark) { markT = 0.12; for (let k = 0; k < 14; k++) { const an = (k / 14) * Math.PI * 2 + t; W.fieldMark(new V3(x + Math.cos(an) * R, 0, z + Math.sin(an) * R), 2, 'flat', 0.8); } }
+        if (markT <= 0 && W.fieldMark) { markT = 0.12; for (let k = 0; k < 18; k++) { const an = (k / 18) * Math.PI * 2 + t; W.fieldMark(new V3(x + Math.cos(an) * R, 0, z + Math.sin(an) * R), 2, 'flat', 0.8); } }
         if (Math.random() < 0.9) { const an = rand(0, Math.PI * 2); FX.emit(new V3(x + Math.cos(an) * R, y0 + 0.4, z + Math.sin(an) * R), { count: 2, c1: '#ffd86a', c2: '#ffffff', speed: 1, up: 2, life: 0.5, size: 0.4, drag: 1 }); }
         return R >= RMAX;
       },
       end() { scene.remove(ring); scene.remove(wall); ring.geometry.dispose(); wall.geometry.dispose(); mat.dispose(); wallM.dispose(); },
     });
   }
+  // 空間断裂（a→b の線に沿って地面にひびが走り、空中にも裂け目が立つ。w 秒後に割れる）
+  function riftFx(x0, z0, x1, z1, dmg, w) {
+    const a = new V3(x0, 0, z0), b = new V3(x1, 0, z1), L = Math.max(2, a.distanceTo(b)), ang = Math.atan2(z1 - z0, x1 - x0), y0 = W.heightAt((x0 + x1) / 2, (z0 + z1) / 2);
+    const fm = new THREE.MeshBasicMaterial({ map: faultTex(), color: 0xff6a4a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const fg = new THREE.PlaneGeometry(1, 2.4); fg.translate(0.5, 0, 0); fg.rotateX(-Math.PI / 2);
+    const fault = new THREE.Mesh(fg, fm); fault.position.set(x0, y0 + 0.14, z0); fault.rotation.y = -ang; fault.scale.x = 0.01; scene.add(fault);
+    const wm = new THREE.MeshBasicMaterial({ color: 0xdff6ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const wg = new THREE.PlaneGeometry(1, 1); wg.translate(0.5, 0.5, 0);
+    const wall = new THREE.Mesh(wg, wm); wall.position.set(x0, y0, z0); wall.rotation.y = -ang; wall.scale.set(L, 0.01, 1); scene.add(wall);
+    const nrm = new V3(-Math.sin(ang), 0, Math.cos(ang)), n = Math.max(2, Math.round(L / 6));
+    for (let i = 0; i < n; i++) { const k = (i + 0.5) / n; crackFx(new V3(x0 + (x1 - x0) * k, y0 + rand(1.6, 4.2), z0 + (z1 - z0) * k), nrm.clone().applyAxisAngle(UP, rand(-0.5, 0.5)), rand(4, 6.5), w - 0.02 + k * 0.06, i % 2 ? '#9ad8ff' : '#ffffff'); }
+    let t = 0, fired = false;
+    return skyAdd({
+      upd(dt) {
+        t += dt;
+        if (!fired) { const k = Math.min(1, t / (w * 0.7)); fault.scale.x = L * k; fm.opacity = 0.5 + 0.45 * Math.sin(t * 30) * 0.5 + 0.25; }
+        if (!fired && t >= w) {
+          fired = true; fm.color.set('#ffffff');
+          for (let i = 0; i <= 6; i++) { const k = i / 6, p = new V3(x0 + (x1 - x0) * k, y0 + 0.4, z0 + (z1 - z0) * k); FX.emit(p, { count: 14, c1: '#9ad8ff', c2: '#ffffff', speed: 7, up: 6, life: 0.6, size: 0.45, drag: 2 }); if (W.fieldMark) { W.fieldMark(p, 2.6, 'burn', 0.8); W.fieldMark(p, 4, 'flat', 1); } }
+          const m = new V3((x0 + x1) / 2, y0 + 1, (z0 + z1) / 2); FX.flash(m, '#9ad8ff', 6, L, 0.3);
+          AU.impact('force', 5, ap(m)); st.shake = Math.max(st.shake, 0.5 * Math.max(0, 1 - flatDist(m, player.pos) / 35));
+          const pp = new V3(player.pos.x, 0, player.pos.z);
+          if (dmg && D.alive && segDist(a, b, pp) < 2.6 && player.pos.y - y0 < 5) { hurtPlayer(dmg, m, RP.ENEMIES.skylord.label); if (MG.UI && MG.UI.cracks) MG.UI.cracks(0.6); }
+        }
+        if (fired) { const e = t - w; wall.scale.y = 10 * Math.min(1, e / 0.08); wm.opacity = Math.max(0, 0.75 * (1 - e / 0.45)); fm.opacity = Math.max(0, 1 - e / 1.6); return e >= 1.6; }
+        return false;
+      },
+      end() { scene.remove(fault); scene.remove(wall); fg.dispose(); wg.dispose(); fm.dispose(); wm.dispose(); },
+    });
+  }
+  // 天墜（頭上に三重の魔法陣 → 光の柱。赤い輪の中にいると大きなダメージ）
+  const JUDGE_R = 9;
+  function judgeFx(x, z, dmg, w) {
+    const y0 = W.heightAt(x, z);
+    circleFx(new V3(x, y0 + 0.12, z), UP, JUDGE_R * 2.15, '#ff4a3a', w + 0.3, { big: true, spin: 0.4, glow: 0.25 });
+    circleFx(new V3(x, 26, z), new V3(0, -1, 0), 30, '#ffd86a', w + 0.5, { big: true, spin: 0.5, grow: 0.8 });
+    circleFx(new V3(x, 30, z), new V3(0, -1, 0), 20, '#7ad8ff', w + 0.4, { spin: -0.9, grow: 1.0 });
+    circleFx(new V3(x, 34, z), new V3(0, -1, 0), 11, '#ffffff', w + 0.3, { big: true, spin: 1.6, grow: 1.2 });
+    const bm = new THREE.MeshBasicMaterial({ color: 0xffe6a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const cm = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(JUDGE_R, JUDGE_R, 60, 48, 1, true), bm), core = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 60, 24, 1, true), cm);
+    beam.position.set(x, y0 + 30, z); core.position.copy(beam.position); beam.visible = core.visible = false; scene.add(beam); scene.add(core);
+    let t = 0, fired = false, dropT = 0;
+    return skyAdd({
+      upd(dt) {
+        t += dt;
+        if (!fired) { dropT -= dt; if (dropT <= 0) { dropT = 0.05; FX.emit(new V3(x + rand(-JUDGE_R, JUDGE_R) * 0.8, 24, z + rand(-JUDGE_R, JUDGE_R) * 0.8), { count: 2, c1: '#ffd86a', c2: '#ffffff', speed: 1, gravity: -20, life: 1, size: 0.5 }); } }
+        if (!fired && t >= w) {
+          fired = true; beam.visible = core.visible = true;
+          const p = new V3(x, y0 + 0.5, z);
+          FX.flash(p, '#fff0c0', 14, 60, 0.6); FX.ring(new V3(x, y0 + 0.15, z), '#ffd86a', 0.5, JUDGE_R * 2.6, 0.7); FX.ring(new V3(x, y0 + 0.2, z), '#ffffff', 0.5, JUDGE_R * 1.4, 0.5);
+          FX.emit(p, { count: 220, c1: '#ffd86a', c2: '#ffffff', speed: 18, up: 6, life: 1.1, size: 0.6, drag: 1.6 });
+          shardBurst(new V3(x, y0 + 3, z), 40, '#ffe6a0', 16, 0.7, 1.3);
+          AU.impact('light', 9, ap(p)); AU.impact('earth', 6, ap(p));
+          const dd = flatDist(p, player.pos);
+          st.shake = Math.max(st.shake, 0.95 * Math.max(0.15, 1 - dd / 60));
+          if (dd < 45 && MG.UI && MG.UI.impactFrame) MG.UI.impactFrame();
+          if (W.fieldMark) { W.fieldMark(p, JUDGE_R, 'burn', 1); W.fieldMark(p, 14, 'flat', 1); }
+          if (W.crater) W.crater(new V3(x, y0, z), 4);
+          if (dmg && D.alive && dd < JUDGE_R && player.pos.y - y0 < 8) { hurtPlayer(dmg, p, RP.ENEMIES.skylord.label); if (MG.UI && MG.UI.cracks) MG.UI.cracks(1); }
+        }
+        if (fired) { const e = t - w, k = Math.max(0, 1 - e / 0.8); beam.scale.set(1.15 * k + 0.05, 1, 1.15 * k + 0.05); core.scale.set(k + 0.1, 1, k + 0.1); bm.opacity = 0.8 * k; cm.opacity = k; return e >= 0.8; }
+        return false;
+      },
+      end() { scene.remove(beam); scene.remove(core); beam.geometry.dispose(); core.geometry.dispose(); bm.dispose(); cm.dispose(); },
+    });
+  }
+  // 空間転移（古い場所の空間が割れ、新しい場所に魔法陣）
+  function blinkFx(x0, y, z0, x1, z1) {
+    const a = new V3(x0, y + 2.5, z0), b = new V3(x1, y + 2.5, z1);
+    spaceBreak(a, false, 0.25);
+    shardBurst(a, 30, '#9ad8ff', 10, 0.6, 1.0); FX.flash(a, '#9ad8ff', 5, 18, 0.3);
+    circleFx(new V3(x1, W.heightAt(x1, z1) + 0.12, z1), UP, 10, '#7ad8ff', 1.2, { big: true });
+    crackFx(b, camera.position.clone().sub(b).setY(0).normalize(), 7, 0.3, '#ffd86a');
+    AU.cast('arcane'); AU.impact('ice', 2.5, ap(b));
+  }
   // 技を見せる（受け持ちも、仲間の画面も、ここを通る）。p は受け持ちが決めた位置など
   function skyRun(t, k, p) {
     if (!t || !t.alive || !p || typeof p !== 'object') return false;
-    const d = clamp(p.d, 0, 3000);
-    t.castNext = k !== 'repel'; t.windup = Math.max(t.windup, t.E.boss ? 0.7 : 0.4);
-    if (k === 'swords' && Array.isArray(p.c) && Array.isArray(p.a)) {
-      p.c.slice(0, 12).forEach((c, i) => {
+    const d = clamp(p.d, 0, 3000), FR = (W.FIELD_R || 120) + 10;
+    t.castNext = k !== 'repel' && k !== 'blink'; t.windup = Math.max(t.windup, 0.7);
+    if ((k === 'swords' || k === 'gate') && Array.isArray(p.c) && Array.isArray(p.a)) {
+      const step = clamp(p.w || 0.12, 0.03, 0.3), n = Math.min(40, p.c.length);
+      if (k === 'gate') { const gp = vec(p.g); if (gp) circleFx(gp, t.center.clone().sub(gp).setY(0).normalize().negate(), 16, '#ffd86a', 1.2 + n * step + 0.5, { big: true, spin: 0.6, grow: 0.6 }); }
+      p.c.slice(0, n).forEach((c, i) => {
         const cp = vec(c), tp = vec(p.a[i]) || vec(p.a[0]); if (!cp || !tp) return;
         const col = SKY_COL[i % 2];
-        circleFx(cp, tp.clone().sub(cp).normalize(), 2.4, col, 1.0 + i * 0.12 + 0.5);
-        swordFx(cp, tp, 32, d, col, 0.85 + i * 0.12);
+        circleFx(cp, tp.clone().sub(cp).normalize(), k === 'gate' ? 2.8 : 2.4, col, 1.0 + i * step + 0.5);
+        swordFx(cp, tp, k === 'gate' ? 40 : 34, d, col, 0.85 + i * step);
       });
       AU.cast('arcane'); return true;
     }
     if (k === 'rain' && Array.isArray(p.s)) {
-      p.s.slice(0, 18).forEach((s, i) => { if (!Array.isArray(s)) return; rainFx(clamp(s[0], -60, 60), clamp(s[1], -60, 60), 1.35 + i * 0.06, d, SKY_COL[i % 2]); });
+      p.s.slice(0, 24).forEach((s, i) => { if (!Array.isArray(s)) return; rainFx(clamp(s[0], -FR, FR), clamp(s[1], -FR, FR), 1.3 + i * 0.05, d, SKY_COL[i % 2]); });
       AU.cast('light'); return true;
     }
-    if (k === 'repel') { repelFx(clamp(p.x, -60, 60), clamp(p.z, -60, 60), clamp(p.r, 2, 12), d, 0.9); return true; }
-    if (k === 'nova') { novaFx(clamp(p.x, -60, 60), clamp(p.z, -60, 60), d, 1.0); return true; }
+    if (k === 'cage' && Array.isArray(p.s)) {
+      p.s.slice(0, 4).forEach((s) => {
+        const c = vec(s); if (!c) return; const y0 = W.heightAt(c.x, c.z), N = 12;
+        circleFx(new V3(c.x, y0 + 0.12, c.z), UP, 19, '#ff6a4a', 1.7, { big: true, spin: 0.8 });
+        for (let i = 0; i < N; i++) {
+          const a = (i / N) * Math.PI * 2, cp = new V3(c.x + Math.cos(a) * 9, y0 + (i % 2 ? 3.6 : 1.3), c.z + Math.sin(a) * 9), tp = new V3(c.x, y0 + 1.1, c.z);
+          circleFx(cp, tp.clone().sub(cp).normalize(), 2.2, SKY_COL[i % 2], 1.9 + i * 0.03);
+          swordFx(cp, tp.clone().addScaledVector(tp.clone().sub(cp).normalize(), 6), 44, d, SKY_COL[i % 2], 1.3 + i * 0.03);
+        }
+      });
+      AU.cast('arcane'); return true;
+    }
+    if (k === 'rift' && Array.isArray(p.l)) {
+      p.l.slice(0, 4).forEach((l) => { if (!Array.isArray(l) || l.length < 4) return; riftFx(clamp(l[0], -FR, FR), clamp(l[1], -FR, FR), clamp(l[2], -FR, FR), clamp(l[3], -FR, FR), d, 1.45); });
+      AU.cast('void'); return true;
+    }
+    if (k === 'judge' && Array.isArray(p.s)) {
+      p.s.slice(0, 4).forEach((s) => { if (!Array.isArray(s)) return; judgeFx(clamp(s[0], -FR, FR), clamp(s[1], -FR, FR), d, 3.1); });
+      AU.cast('light'); AU.secret(); if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('天墜', '赤い輪の外へ逃げろ', true);
+      return true;
+    }
+    if (k === 'blink') { blinkFx(clamp(p.x0, -FR, FR), clamp(p.y, -2, 30), clamp(p.z0, -FR, FR), clamp(p.x1, -FR, FR), clamp(p.z1, -FR, FR)); return true; }
+    if (k === 'repel') { repelFx(clamp(p.x, -FR, FR), clamp(p.z, -FR, FR), clamp(p.r, 2, 14), d, 0.85); return true; }
+    if (k === 'nova') { novaFx(clamp(p.x, -FR, FR), clamp(p.z, -FR, FR), d, 1.0); if (p.k === 2) novaFx(clamp(p.x, -FR, FR), clamp(p.z, -FR, FR), d, 1.9); return true; }
     return false;
+  }
+  // 登場: 空に巨大な魔法陣とひび（どの画面でも）
+  function skyIntro(t) {
+    circleFx(new V3(t.pos.x, 22, t.pos.z), new V3(0, -1, 0), 34, '#ffd86a', 4.6, { big: true, spin: 0.35, grow: 1.4 });
+    circleFx(new V3(t.pos.x, 23, t.pos.z), new V3(0, -1, 0), 20, '#7ad8ff', 4.4, { spin: -0.8, grow: 1.6 });
+    after(0.3, () => { if (t.alive) spaceBreak(new V3(t.pos.x, 21, t.pos.z), true, 3.6); });
   }
   // 段階（HP の割合で決める。上がるだけ）
   function skyPhase(t) {
     const r = t.hp / t.maxHp, want = r < 0.33 ? 3 : r < 0.66 ? 2 : 1;
     if (want <= (t.skPh || 1)) return;
-    t.skPh = want; t.armsN = want === 2 ? 4 : 6; t.skInv = 2.6;
-    const c = t.center.clone();
-    FX.flash(c, '#ffd86a', 8, 40, 0.5); FX.ring(new V3(t.pos.x, W.heightAt(t.pos.x, t.pos.z) + 0.2, t.pos.z), '#ffd86a', 1, 16, 0.8);
-    FX.emit(c, { count: 160, c1: '#ffd86a', c2: '#7ad8ff', speed: 12, up: 3, life: 1, size: 0.55, drag: 2 });
-    circleFx(new V3(t.pos.x, W.heightAt(t.pos.x, t.pos.z) + 0.15, t.pos.z), UP, 18, '#ffd86a', 2.6);
-    AU.secret(); st.shake = Math.max(st.shake, 0.6);
-    if (W.fieldMark) W.fieldMark(t.pos, 12, 'flat', 1);
-    if (D.alive && flatDist(t.pos, player.pos) < 9) hurtPlayer(Math.round(t.dmg * 0.6), c, t.E.label); // 衝撃波（近くにいると少し痛い）
-    if (want === 3 && W.fieldDomain) W.fieldDomain(1);
-    if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle(want === 2 ? '第二段階' : '最終段階', want === 2 ? '光の腕が目覚める' : '天の領域が開かれる', true);
+    t.skPh = want; t.armsN = want === 2 ? 4 : 6; t.skInv = want === 3 ? 3.2 : 2.6;
+    const c = t.center.clone(), gy = W.heightAt(t.pos.x, t.pos.z);
+    FX.flash(c, '#ffd86a', 10, 50, 0.5); FX.ring(new V3(t.pos.x, gy + 0.2, t.pos.z), '#ffd86a', 1, 22, 0.8);
+    FX.emit(c, { count: 200, c1: '#ffd86a', c2: '#7ad8ff', speed: 14, up: 3, life: 1.1, size: 0.6, drag: 2 });
+    circleFx(new V3(t.pos.x, gy + 0.15, t.pos.z), UP, 26, '#ffd86a', 2.8, { big: true, spin: 0.7 });
+    spaceBreak(c, true, 0.7);
+    AU.secret(); st.shake = Math.max(st.shake, 0.7);
+    if (W.fieldMark) W.fieldMark(t.pos, 14, 'flat', 1);
+    if (D.alive && flatDist(t.pos, player.pos) < 12) hurtPlayer(Math.round(t.dmg * 0.6), c, t.E.label); // 衝撃波（近くにいると痛い）
+    if (MG.UI && MG.UI.cracks) MG.UI.cracks(want === 3 ? 1 : 0.7);
+    if (MG.UI && MG.UI.impactFrame) MG.UI.impactFrame();
+    if (want === 3) { // 空そのものが割れて、星空が現れる
+      after(0.75, () => { st.shatterReq = true; });
+      after(0.8, () => { if (W.fieldDomain) W.fieldDomain(1, true); });
+    }
+    if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle(want === 2 ? '第二段階' : '最終段階', want === 2 ? '光の腕が目覚め、空間がきしむ' : '空が割れ、天の領域が開かれる', true);
   }
   // 受け持ちの画面で動かす（動き・向き・技の選び方）
   function skylordStep(t, dt, ppl, slow) {
     const E = t.E, S = t.sk || (t.sk = { intro: 0, cd: 2, strafe: 1, flipT: 5 });
     let speed = 0;
     t.windup = Math.max(0, t.windup - dt);
-    const baseY = E.flyY + (t.skPh === 3 ? 1.2 : 0) + Math.sin(st.time * 1.1 + t.phase) * 0.35;
+    S.blinkCd = Math.max(0, (S.blinkCd || 0) - dt); S.judgeT = Math.max(0, (S.judgeT == null ? 8 : S.judgeT) - dt);
+    const baseY = E.flyY + (t.skPh === 3 ? 1.6 : 0) + Math.sin(st.time * 1.1 + t.phase) * 0.35;
     if (S.intro > 0) { // 登場: 空から降りてくる
       S.intro -= dt; t.pos.y += (baseY - t.pos.y) * Math.min(1, dt * 1.4);
       enemyLook(t, dt, 0); return false;
@@ -5214,44 +5419,70 @@
     if (fr && ppl.length) {
       const foe = fr.foe, goal = foe.center;
       t.bar.visible = true;
-      // 相手との間を 12〜16m に保ちながら、まわりを回る（ときどき向きを変える）
-      S.flipT -= dt; if (S.flipT <= 0) { S.flipT = 4 + Math.random() * 3; S.strafe = -S.strafe; }
+      // 相手との間を 13〜20m に保ちながら、まわりを回る（ときどき向きを変える）
+      S.flipT -= dt; if (S.flipT <= 0) { S.flipT = 3 + Math.random() * 3; S.strafe = -S.strafe; }
       const to = new V3(goal.x - t.pos.x, 0, goal.z - t.pos.z), L = to.length() || 1; to.multiplyScalar(1 / L);
-      const want = L > 16 ? 1 : L < 11 ? -1 : 0, side = new V3(-to.z, 0, to.x).multiplyScalar(S.strafe * 0.7);
+      const want = L > 20 ? 1 : L < 13 ? -1 : 0, side = new V3(-to.z, 0, to.x).multiplyScalar(S.strafe * 0.8);
       const mv = to.clone().multiplyScalar(want).add(side); const ml = mv.length();
-      if (ml > 0.01 && t.skInv <= 0.5) { const v = E.speed * slow * (t.skPh === 3 ? 1.25 : 1); t.pos.addScaledVector(mv.multiplyScalar(1 / ml), v * dt); speed = v; }
-      const rr = Math.hypot(t.pos.x, t.pos.z), lim = (W.FIELD_R || 46) - 5; if (rr > lim) { t.pos.x *= lim / rr; t.pos.z *= lim / rr; }
+      if (ml > 0.01 && t.skInv <= 0.5) { const v = E.speed * slow * (t.skPh === 3 ? 1.3 : t.skPh === 2 ? 1.15 : 1); t.pos.addScaledVector(mv.multiplyScalar(1 / ml), v * dt); speed = v; }
+      const lim = (W.FIELD_R || 120) - 8, rr = Math.hypot(t.pos.x, t.pos.z); if (rr > lim) { t.pos.x *= lim / rr; t.pos.z *= lim / rr; }
       W.pushOut(t.pos, t.r * 0.8);
-      let dy = Math.atan2(to.x, to.z) - t.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); t.yaw += Math.sign(dy) * Math.min(Math.abs(dy), dt * 3);
+      let dy = Math.atan2(to.x, to.z) - t.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); t.yaw += Math.sign(dy) * Math.min(Math.abs(dy), dt * 3.5);
       // 技
       S.cd -= dt * slow * (t.skPh === 3 ? 1.45 : t.skPh === 2 ? 1.2 : 1);
-      if (S.cd <= 0 && t.windup <= 0 && t.skInv <= 0) {
-        const near = ppl.some((q) => flatDist(q.center, t.pos) < 7);
-        const pool = [['swords', 4], ['orbs', 3]];
-        if (near) pool.push(['repel', 6]);
-        if (t.skPh >= 2) pool.push(['rain', 4]);
-        if (t.skPh >= 3) pool.push(['nova', 3], ['swords', 2]);
-        let sum = pool.reduce((a, q) => a + q[1], 0), x = Math.random() * sum, k = pool[0][0];
-        for (const q of pool) { x -= q[1]; if (x <= 0) { k = q[0]; break; } }
-        if (k === S.last && k !== 'swords' && Math.random() < 0.6) k = 'swords'; // 同じ技ばかり続けない
+      if (S.cd <= 0 && t.windup <= 0 && t.skInv <= 0 && !S.hold) {
+        const pl = ppl.filter((q) => q.player), dmg = t.dmg, P = { d: 0 };
+        const close = ppl.some((q) => flatDist(q.center, t.pos) < 8);
+        let k = null;
+        if (L > 32 && t.skPh >= 2 && S.blinkCd <= 0) k = 'blink'; // 離れすぎたら空間を割って近づく
+        else {
+          const pool = [['swords', 4], ['orbs', 3], ['gate', 3]];
+          if (close) pool.push(['repel', 6]);
+          if (t.skPh >= 2) pool.push(['rain', 4], ['cage', 4], ['rift', 4]);
+          if (t.skPh >= 2 && S.blinkCd <= 0) pool.push(['blink', 1.5]);
+          if (t.skPh >= 3) { pool.push(['nova', 3], ['gate', 2]); if (S.judgeT <= 0) pool.push(['judge', 5]); }
+          let sum = pool.reduce((a, q) => a + q[1], 0), x = Math.random() * sum; k = pool[0][0];
+          for (const q of pool) { x -= q[1]; if (x <= 0) { k = q[0]; break; } }
+          if (k === S.last && k !== 'swords' && Math.random() < 0.6) k = 'swords'; // 同じ技ばかり続けない
+        }
         S.last = k;
-        const dmg = t.dmg, P = { d: 0 };
-        if (k === 'orbs') { enemyAttack(t, foe, true); S.cd = 2.0; }
+        const tgt = (i) => (pl.length ? pl[i % pl.length] : foe).center;
+        if (k === 'orbs') { enemyAttack(t, foe, true); S.cd = 1.0; }
         else {
           if (k === 'swords') {
-            const n = t.skPh === 1 ? 4 : t.skPh === 2 ? 6 : 8, c = [], a = [], ppl2 = ppl.filter((q) => q.player);
+            const n = t.skPh === 1 ? 6 : t.skPh === 2 ? 10 : 14, c = [], a = [];
             for (let i = 0; i < n; i++) {
-              const ang = t.yaw + Math.PI + (i - (n - 1) / 2) * (2.2 / n), back = new V3(Math.sin(ang), 0, Math.cos(ang));
-              c.push(arr(new V3(t.pos.x + back.x * 3.2, t.pos.y + 3.6 + Math.abs(i - (n - 1) / 2) * 0.6 + (i % 2) * 0.8, t.pos.z + back.z * 3.2)));
-              const q = ppl2.length ? ppl2[i % ppl2.length] : foe, qc = q.center;
-              a.push(arr(new V3(qc.x + rand(-1.2, 1.2), qc.y - 0.2, qc.z + rand(-1.2, 1.2))));
+              const ang = t.yaw + Math.PI + (i - (n - 1) / 2) * (2.6 / n), back = new V3(Math.sin(ang), 0, Math.cos(ang));
+              c.push(arr(new V3(t.pos.x + back.x * 3.4, t.pos.y + 3.6 + Math.abs(i - (n - 1) / 2) * 0.45 + (i % 2) * 1.0, t.pos.z + back.z * 3.4)));
+              const qc = tgt(i); a.push(arr(new V3(qc.x + rand(-1.2, 1.2), qc.y - 0.2, qc.z + rand(-1.2, 1.2))));
             }
-            Object.assign(P, { c, a, d: Math.round(dmg * 0.75) }); S.cd = 3.2;
+            Object.assign(P, { c, a, d: Math.round(dmg * 0.6), w: 0.1 }); S.cd = 1.6;
+          } else if (k === 'gate') {
+            const n = t.skPh === 1 ? 16 : t.skPh === 2 ? 24 : 32, c = [], a = [];
+            for (let i = 0; i < n; i++) {
+              const ang = t.yaw + Math.PI + (i / (n - 1) - 0.5) * 3.6, R = 7 + (i % 3) * 2.6, back = new V3(Math.sin(ang), 0, Math.cos(ang));
+              c.push(arr(new V3(t.pos.x + back.x * R, t.pos.y + 4.5 + (i % 4) * 2.4, t.pos.z + back.z * R)));
+              const qc = tgt(i); a.push(arr(new V3(qc.x + rand(-2.2, 2.2), qc.y - 0.3, qc.z + rand(-2.2, 2.2))));
+            }
+            const back = new V3(Math.sin(t.yaw + Math.PI), 0, Math.cos(t.yaw + Math.PI));
+            Object.assign(P, { c, a, g: arr(new V3(t.pos.x + back.x * 5, t.pos.y + 8, t.pos.z + back.z * 5)), d: Math.round(dmg * 0.42), w: 0.07 }); S.cd = 2.6;
           } else if (k === 'rain') {
-            const s = []; ppl.filter((q) => q.player).forEach((q) => { s.push([+(q.center.x).toFixed(2), +(q.center.z).toFixed(2)]); for (let i = 0; i < (t.skPh === 3 ? 4 : 3); i++) { const an = rand(0, Math.PI * 2), r = rand(2.5, 7); s.push([+(q.center.x + Math.cos(an) * r).toFixed(2), +(q.center.z + Math.sin(an) * r).toFixed(2)]); } });
-            Object.assign(P, { s: s.slice(0, 18), d: Math.round(dmg * 1.1) }); S.cd = 3.6;
-          } else if (k === 'repel') { Object.assign(P, { x: +t.pos.x.toFixed(2), z: +t.pos.z.toFixed(2), r: 8, d: Math.round(dmg * 1.0) }); S.cd = 2.4; }
-          else if (k === 'nova') { Object.assign(P, { x: +t.pos.x.toFixed(2), z: +t.pos.z.toFixed(2), d: Math.round(dmg * 1.2) }); S.cd = 4.2; }
+            const s = []; pl.forEach((q) => { s.push([+(q.center.x).toFixed(2), +(q.center.z).toFixed(2)]); for (let i = 0; i < (t.skPh === 3 ? 5 : 4); i++) { const an = rand(0, Math.PI * 2), r = rand(2.5, 8); s.push([+(q.center.x + Math.cos(an) * r).toFixed(2), +(q.center.z + Math.sin(an) * r).toFixed(2)]); } });
+            Object.assign(P, { s: s.slice(0, 24), d: Math.round(dmg * 1.0) }); S.cd = 1.9;
+          } else if (k === 'cage') {
+            Object.assign(P, { s: pl.slice(0, 4).map((q) => arr(q.center)), d: Math.round(dmg * 0.5) }); S.cd = 2.0;
+          } else if (k === 'rift') {
+            const l = pl.slice(0, 4).map((q) => { const an = rand(0, Math.PI), h = 17, ox = rand(-1, 1), oz = rand(-1, 1); return [q.center.x + ox - Math.cos(an) * h, q.center.z + oz - Math.sin(an) * h, q.center.x + ox + Math.cos(an) * h, q.center.z + oz + Math.sin(an) * h].map((v) => +v.toFixed(2)); });
+            Object.assign(P, { l, d: Math.round(dmg * 1.3) }); S.cd = 2.0;
+          } else if (k === 'judge') {
+            Object.assign(P, { s: pl.slice(0, 4).map((q) => [+(q.center.x).toFixed(2), +(q.center.z).toFixed(2)]), d: Math.round(dmg * 2.2) }); S.cd = 4.0; S.judgeT = 14;
+          } else if (k === 'blink') {
+            const an = rand(0, Math.PI * 2), R = rand(13, 17), lim2 = (W.FIELD_R || 120) - 10;
+            let x1 = goal.x + Math.cos(an) * R, z1 = goal.z + Math.sin(an) * R; const r1 = Math.hypot(x1, z1); if (r1 > lim2) { x1 *= lim2 / r1; z1 *= lim2 / r1; }
+            Object.assign(P, { x0: +t.pos.x.toFixed(2), z0: +t.pos.z.toFixed(2), y: +t.pos.y.toFixed(2), x1: +x1.toFixed(2), z1: +z1.toFixed(2) });
+            t.pos.x = x1; t.pos.z = z1; S.cd = 1.0; S.blinkCd = t.skPh === 3 ? 3 : 5;
+          } else if (k === 'repel') { Object.assign(P, { x: +t.pos.x.toFixed(2), z: +t.pos.z.toFixed(2), r: 9, d: Math.round(dmg * 1.0) }); S.cd = 1.3; }
+          else if (k === 'nova') { Object.assign(P, { x: +t.pos.x.toFixed(2), z: +t.pos.z.toFixed(2), d: Math.round(dmg * 1.1), k: 2 }); S.cd = 2.4; }
           skyRun(t, k, P);
           coSend({ t: 'bsk', i: t.id, k, p: P });
         }
@@ -5262,12 +5493,13 @@
     enemyLook(t, dt, speed);
     return false;
   }
-  // 倒したとき: 画面が割れる演出と、討伐の字幕。空は少しして昼に戻る
+  // 倒したとき: 空間ごと砕け、画面が割れる演出と、討伐の字幕。空は少しして昼に戻る
   function skyVictory(t) {
     D.fieldWon = true;
     clearSky();
     const c = t.center.clone();
-    FX.flash(c, '#ffffff', 12, 60, 0.6); FX.emit(c, { count: 260, c1: '#ffd86a', c2: '#7ad8ff', speed: 16, up: 4, life: 1.4, size: 0.6, drag: 1.5 });
+    FX.flash(c, '#ffffff', 14, 70, 0.6); FX.emit(c, { count: 300, c1: '#ffd86a', c2: '#7ad8ff', speed: 18, up: 4, life: 1.5, size: 0.6, drag: 1.5 });
+    spaceBreak(c, true, 0.15); shardBurst(c, 60, '#ffe6a0', 18, 0.8, 1.5);
     st.shatterReq = true; st.shake = Math.max(st.shake, 0.9);
     AU.secret();
     after(1.4, () => { if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('討伐', '天の魔導王を討ち取った'); });
@@ -5815,7 +6047,7 @@
       }
       case 'bsk': { // 第52版: 魔導王の技（受け持ちが決めた位置で、こちらでも同じ技を出す）
         const t = bySim && en();
-        if (!t || !t.E.field || SKY.fx.length > 200) return false;
+        if (!t || !t.E.field || SKY.fx.length > 900) return false;
         return skyRun(t, String(m.k || ''), m.p);
       }
       case 'snap': {
@@ -5922,10 +6154,18 @@
     enterField: (lv) => (CO.on ? false : startRun(null, { field: true, lv: lv || P.prog.level })),
     field: () => { const t = targets.find((q) => q.isEnemy && q.kind === 'skylord'); return { on: D.on && !!D.field, stage: W.stage, won: !!D.fieldWon, lost: !!D.lost, skyFx: SKY.fx.length, info: W.fieldInfo ? W.fieldInfo() : null,
       boss: t ? { alive: t.alive, hp: Math.round(t.hp), maxHp: t.maxHp, ph: t.skPh || 1, arms: t.armsN || 2, inv: Math.max(0, +(t.skInv || 0).toFixed(2)), intro: t.sk ? +t.sk.intro.toFixed(2) : 0, y: +t.pos.y.toFixed(2), x: +t.pos.x.toFixed(2), z: +t.pos.z.toFixed(2), glb: !!(t.parts && t.parts.glb) } : null }; },
-    skyCast(k) { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t) return false; t.skInv = 0; if (t.sk) { t.sk.intro = 0; t.sk.cd = 0; } const pc = new V3(player.pos.x, player.pos.y + 1, player.pos.z), P2 = { d: 1 };
-      if (k === 'swords') { P2.c = [arr(t.center.clone().add(new V3(-2, 3, 0))), arr(t.center.clone().add(new V3(2, 3, 0)))]; P2.a = [arr(pc), arr(pc)]; } else if (k === 'rain') P2.s = [[player.pos.x, player.pos.z], [player.pos.x + 4, player.pos.z]]; else { P2.x = t.pos.x; P2.z = t.pos.z; P2.r = 8; }
-      return skyRun(t, k, P2); },
     grass: (x, y, z, r, el) => grassReact(new V3(x, y, z), r, el),
+    skyCast(k) { // 第53版: どの技も出せる（自分をねらう・ダメージ 1）
+      const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t) return false; t.skInv = 0; if (t.sk) { t.sk.intro = 0; t.sk.cd = 0; }
+      const pc = new V3(player.pos.x, player.pos.y + 1, player.pos.z), P2 = { d: 1 }, px = player.pos.x, pz = player.pos.z;
+      if (k === 'swords' || k === 'gate') { const n = k === 'gate' ? 32 : 6; P2.c = []; P2.a = []; for (let i = 0; i < n; i++) { P2.c.push(arr(t.center.clone().add(new V3(-8 + (16 * i) / n, 4 + (i % 4) * 2, 0)))); P2.a.push(arr(pc)); } P2.w = 0.07; P2.g = arr(t.center.clone().add(new V3(0, 8, -4))); }
+      else if (k === 'rain' || k === 'judge') P2.s = [[px, pz], [px + 4, pz]];
+      else if (k === 'cage') P2.s = [arr(pc)];
+      else if (k === 'rift') P2.l = [[px - 15, pz, px + 15, pz]];
+      else if (k === 'blink') Object.assign(P2, { x0: t.pos.x, z0: t.pos.z, y: t.pos.y, x1: px + 14, z1: pz });
+      else { P2.x = t.pos.x; P2.z = t.pos.z; P2.r = 8; }
+      return skyRun(t, k, P2); },
+    skyHold(on) { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t || !t.sk) return false; t.sk.hold = !!on; return true; }, // 動作確認用: ボスが自分で技を出さないようにする
     bossHp(r) { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t) return false; t.skInv = 0; t.hp = Math.max(1, Math.round(t.maxHp * r)); drawBar(t); return true; },
     scene: () => scene, // 動作確認用（第30版）
     // 動作確認用（第30版）: 敵の見た目だけを並べる。list = [[種類, x, z, 向き, 大きさ], ...]。空で呼ぶと片づける

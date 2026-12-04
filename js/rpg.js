@@ -100,7 +100,7 @@
     arachne:    { label: '蜘蛛の魔女',   hp: 380, dmg: 22, speed: 4.6, range: 14, atkCd: 1.7, xp: 130, gold: 160, r: 1.2, cy: 1.4, hidden: true, ranged: true, spread: 3, bolt: ['#e8e8f0', '#9a5ad8'], boltY: 1.2, boltEl: 'void', barY: 3.8 },
     starseer:   { label: '星杭の巫神',   hp: 400, dmg: 24, speed: 3.0, range: 16, atkCd: 1.9, xp: 150, gold: 180, r: 1.1, cy: 2.6, hidden: true, fly: true, flyY: 0.3, ranged: true, spread: 5, bolt: ['#ffd24a', '#9a5aff'], boltY: 0.4, boltEl: 'arcane', barY: 5.6 },
     // 第52版: 草原のボス（村の草原の門から挑む）。field: 草原だけ。攻撃は game.js の「天の魔導王」で決める（段階で腕と技が増える）
-    skylord:    { label: '天の魔導王', hp: 1500, dmg: 22, speed: 3.4, range: 26, atkCd: 2.0, xp: 0, gold: 0, r: 1.7, cy: 3.6, boss: true, field: true, fly: true, flyY: 0.8, ranged: true, spread: 3, bolt: ['#ffd86a', '#7ad8ff'], boltY: 0.6, boltEl: 'light', barY: 7.6 },
+    skylord:    { label: '天の魔導王', hp: 4500, dmg: 37, speed: 5.2, range: 30, atkCd: 2.0, xp: 0, gold: 0, r: 1.7, cy: 3.6, boss: true, field: true, fly: true, flyY: 0.8, ranged: true, spread: 5, bolt: ['#ffd86a', '#7ad8ff'], boltY: 0.6, boltEl: 'light', barY: 7.6 },
     iceking:    { label: '氷の王',       hp: 600, dmg: 30, speed: 2.8, range: 3.6, atkCd: 2.1, xp: 400, gold: 320, r: 1.3,  cy: 1.9, boss: true, spread: 3, bolt: ['#8ae0ff', '#ffffff'], boltY: 1.0, boltEl: 'ice', barY: 5.8 },
   };
   // 第43版: モンスターの弱点（ダメージ 1.5 倍）と耐性（0.5 倍）。属性は words.js の MG.ELEMENTS のキー
@@ -432,7 +432,7 @@
   R.FIELD_FLOOR = 0;
   R.fieldScale = (lv) => { const L = Math.max(1, Math.min(R.MAX_LV, Math.round(+lv) || 1)); return { hp: 0.55 + 0.075 * L, dmg: 0.7 + 0.045 * L, xp: 0, gold: 0 }; };
   R.makeField = function (seed, lv) {
-    return { field: true, boss: true, N: 1, tiles: new Uint8Array(1), rooms: [], spawns: [{ type: 'skylord', t: null, x: 0, z: -14 }], chests: [], seed: seed || 0, lv: Math.max(1, Math.round(+lv) || 1), area: 0 };
+    return { field: true, boss: true, N: 1, tiles: new Uint8Array(1), rooms: [], spawns: [{ type: 'skylord', t: null, x: 0, z: 40 }], chests: [], seed: seed || 0, lv: Math.max(1, Math.round(+lv) || 1), area: 0 };
   };
   R.tileToWorld = (x, z) => [(x + 0.5) * R.TILE - (R.GRID * R.TILE) / 2, (z + 0.5) * R.TILE - (R.GRID * R.TILE) / 2];
   R.worldToTile = (x, z) => [Math.floor((x + (R.GRID * R.TILE) / 2) / R.TILE), Math.floor((z + (R.GRID * R.TILE) / 2) / R.TILE)];

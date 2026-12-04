@@ -838,3 +838,7 @@ kbd { font-family: var(--sans); font-size: 11px; padding: 1px 6px; border-radius
 .pt-dest button:disabled { cursor: default; }
 .pt-dest button:disabled[aria-pressed="false"] { opacity: 0.45; }
 .pt-dest button:disabled[aria-pressed="true"] { opacity: 1; }
+
+/* 第53版: 画面のひびと、着弾の瞬間の強い明暗 */
+.screen-cracks { position: fixed; inset: 0; z-index: 7; pointer-events: none; mix-blend-mode: normal; }
+#game-canvas.impact-frame { filter: grayscale(1) contrast(2.2) brightness(1.25); }

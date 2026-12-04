@@ -1263,6 +1263,37 @@
     setTimeout(() => box.remove(), 2100);
     return true;
   }
+  // 第53版: 画面にひびが入る（空間が割れたとき・大きな技を受けたとき）。k: 強さ 0〜1
+  let crackBusy = 0;
+  function cracks(k) {
+    k = Math.max(0.2, Math.min(1, +k || 0.6));
+    const now = performance.now(); if (now - crackBusy < 250) return false; crackBusy = now;
+    const w = window.innerWidth, h = window.innerHeight, cv = document.createElement('canvas');
+    cv.width = w; cv.height = h; cv.className = 'screen-cracks'; document.body.appendChild(cv);
+    const c = cv.getContext('2d'), cx = w * (0.35 + Math.random() * 0.3), cy = h * (0.35 + Math.random() * 0.3), L = Math.hypot(w, h) * (0.35 + k * 0.4);
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    const paths = [];
+    const branch = (x, y, a, len, lw, depth) => {
+      const pts = [[x, y]]; const n = 6 + ((Math.random() * 5) | 0);
+      for (let i = 0; i < n; i++) { a += (Math.random() - 0.5) * 0.7; x += Math.cos(a) * len / n; y += Math.sin(a) * len / n; pts.push([x, y]); if (depth < 2 && Math.random() < 0.3) branch(x, y, a + (Math.random() < 0.5 ? -1 : 1) * (0.4 + Math.random() * 0.8), len * 0.4, lw * 0.6, depth + 1); }
+      paths.push({ pts, lw });
+    };
+    const m = Math.round(7 + k * 7); for (let i = 0; i < m; i++) branch(cx, cy, (i / m) * Math.PI * 2 + Math.random() * 0.4, L * (0.6 + Math.random() * 0.5), 2.2 + k * 1.6, 0);
+    const draw = (col, lw, blur) => { c.shadowColor = col; c.shadowBlur = blur; c.strokeStyle = col; paths.forEach((p) => { c.lineWidth = p.lw * lw; c.beginPath(); p.pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); }); };
+    draw('rgba(0,0,0,0.75)', 2.4, 0); draw('rgba(200,235,255,0.95)', 1, 10);
+    c.shadowBlur = 0; c.fillStyle = 'rgba(255,255,255,0.9)'; c.beginPath(); c.arc(cx, cy, 6 + k * 10, 0, Math.PI * 2); c.fill();
+    if (cv.animate) cv.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 1, offset: 0.35, transform: 'scale(1.01)' }, { opacity: 0, transform: 'scale(1.03)' }], { duration: 900 + k * 700, easing: 'ease-in', fill: 'forwards' });
+    setTimeout(() => cv.remove(), 1700);
+    return true;
+  }
+  // 第53版: 着弾の瞬間に一瞬だけ画面を白黒の強い明暗にする（インパクトフレーム）
+  let impactT = 0;
+  function impactFrame() {
+    const el = document.getElementById('game-canvas'); if (!el) return false;
+    el.classList.remove('impact-frame'); void el.offsetWidth; el.classList.add('impact-frame');
+    clearTimeout(impactT); impactT = setTimeout(() => el.classList.remove('impact-frame'), 110);
+    return true;
+  }
   function updateRpgHud(dt) {
     updateLvBox();
     const D = G.dun;
@@ -1283,7 +1314,7 @@
   $('portal-yes').addEventListener('click', () => { AU.click(); close(false); G.leaveByPortal(); });
   $('portal-no').addEventListener('click', () => { AU.click(); close(); });
   MG.UI = {
-    toast, bossTitle, shatter,
+    toast, bossTitle, shatter, cracks, impactFrame,
     confirmPortal(run) {
       $('portal-confirm-note').hidden = !(G.coop.on && G.dun.coop);
       $('portal-confirm-body').textContent = G.dun.field ? (G.dun.fieldWon ? '村へ帰ります。' : '村へ帰ります（草原では何も手に入らず、何も失いません）。') : run ? `拾った ${run.gold} G と、この回の経験値を持って村へ帰ります。` : '村へ帰ります。';

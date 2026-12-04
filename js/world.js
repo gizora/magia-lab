@@ -50,7 +50,7 @@
     scene.fog.density = L(a.fogD, b.fogD);
     if (W.skyTextured && W.stage === 'arena' && PRESET.auroraFog) scene.fog.color.lerp(PRESET.auroraFog, k);
     if (W.stage === 'dungeon') { { const fc = W.dun && W.dun.data && W.dun.data.iceField ? [0.04, 0.08, 0.15] : W.dunTheme().fog; scene.fog.color.setRGB(fc[0], fc[1], fc[2]); } scene.fog.density = W.dun && W.dun.data && W.dun.data.iceField ? 0.02 : W.dun && W.dun.data && W.dun.data.boss ? 0.045 : 0.07; } // 第32版: 薄暗く（第33版: 守護者の階は、広い部屋の奥まで見えるよう少し薄く）
-    if (fieldK) { scene.fog.density = 0.0042 + k * 0.004; scene.fog.color.lerp(new THREE.Color(0x2a1a4a), k * 0.5); } // 第52版: 草原は遠くの丘まで見える
+    if (fieldK) { scene.fog.density = 0.0028 + k * 0.003; scene.fog.color.lerp(new THREE.Color(0x2a1a4a), k * 0.5); } // 第52版: 草原は遠くの丘まで見える
     LC(a.hemiSky, b.hemiSky, hemi.color); LC(a.hemiGround, b.hemiGround, hemi.groundColor); hemi.intensity = L(a.hemiI, b.hemiI) * (W.stage === 'dungeon' ? 0.16 : 1);
     if (W.stage === 'dungeon') { hemi.color.setRGB(0.75, 0.62, 0.5); hemi.groundColor.setRGB(0.15, 0.1, 0.08); }
     if (sky) sky.visible = W.stage !== 'dungeon';
@@ -1838,34 +1838,34 @@
 
   // ======================================================================
   //  第52版: 草原（天の魔導王と戦う場所）
-  //  - 半径 46m の原っぱ。風に揺れる草と花（同じ形をまとめて描く InstancedMesh。揺れは頂点の計算でする）
+  //  - 半径 120m の原っぱ（第53版で 46m から広げた）。風に揺れる草と花（同じ形をまとめて描く InstancedMesh。揺れは頂点の計算でする）
   //  - 魔法で草が反応する: 火で焦げる・氷で凍る・風や衝撃でなびく。跡は少しずつ元に戻る（W.fieldMark）
   //  - まわりは丘と森。第3段階で「天の領域」に変わる（空が星空になり、浮かぶ遺跡がせり上がり、地面に金の魔法陣。W.fieldDomain）
   // ======================================================================
-  const FIELD_R = 46; W.FIELD_R = FIELD_R;
-  const FLD = { g: null, uni: null, mark: null, markTex: null, decayT: 0, upT: 0, dirty: false, ruins: [], circle: null, circleMat: null, domain: 0, domainTo: 0, portal: null, grassN: 0, flowerN: 0, motesT: 0 };
+  const FIELD_R = 120; W.FIELD_R = FIELD_R;
+  const FLD = { cells: [], cam: new THREE.Vector3(0, 0, 96), ruinK: 0, rifts: [], g: null, uni: null, mark: null, markTex: null, decayT: 0, upT: 0, dirty: false, ruins: [], circle: null, circleMat: null, domain: 0, domainTo: 0, portal: null, grassN: 0, flowerN: 0, motesT: 0 };
   W.fieldInfo = () => ({ grass: FLD.grassN, flowers: FLD.flowerN, domain: Math.round(FLD.domain * 100) / 100, ruins: FLD.ruins.length, built: !!FLD.g });
-  const MARK_N = 128; // 草の反応の表: 128×128 マス（1 マス 1m）。原点のまわり 128m 四方
+  const MARK_N = 256, MARK_H = 128; // 草の反応の表: 256×256 マス（1 マス 1m）。原点のまわり 256m 四方
   // まわりの丘の高さ（原っぱの中は 0）
   function hillH(x, z) {
     const r = Math.hypot(x, z), a = Math.atan2(z, x);
-    if (r < 49) return 0;
-    const k = Math.min(1, (r - 49) / 26), s = k * k * (3 - 2 * k);
+    if (r < 123) return 0;
+    const k = Math.min(1, (r - 123) / 40), s = k * k * (3 - 2 * k);
     const n = 0.55 + 0.25 * Math.sin(a * 3 + 1.3) + 0.15 * Math.sin(a * 7 + 0.4) + 0.08 * Math.sin(a * 13 + r * 0.05);
-    return s * (4 + 9 * n) + Math.max(0, r - 85) * 0.18;
+    return s * (6 + 14 * n) + Math.max(0, r - 200) * 0.2;
   }
   W.fieldHill = hillH;
   // 草と花の材質: 風で揺れ、反応の表（赤 = 焦げ、緑 = 凍り、青 = なびき、透明度 = なびく向き）で色と形が変わる
   function swayMaterial(H, far) {
     const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     m.onBeforeCompile = (sh) => {
-      sh.uniforms.uTime = FLD.uni.uTime; sh.uniforms.uMark = FLD.uni.uMark; sh.uniforms.uDomain = FLD.uni.uDomain;
-      sh.vertexShader = 'uniform float uTime; uniform sampler2D uMark; varying vec3 vMark;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      sh.uniforms.uTime = FLD.uni.uTime; sh.uniforms.uMark = FLD.uni.uMark; sh.uniforms.uDomain = FLD.uni.uDomain; sh.uniforms.uCam = FLD.uni.uCam;
+      sh.vertexShader = 'uniform float uTime; uniform sampler2D uMark; uniform vec3 uCam; varying vec3 vMark;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
         vec4 wp0 = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        vec4 mk = texture2D(uMark, vec2((wp0.x + 64.0) / 128.0, (wp0.z + 64.0) / 128.0));
+        vec4 mk = texture2D(uMark, vec2((wp0.x + ${MARK_H.toFixed(1)}) / ${MARK_N.toFixed(1)}, (wp0.z + ${MARK_H.toFixed(1)}) / ${MARK_N.toFixed(1)}));
         float hh = clamp(position.y / ${H.toFixed(2)}, 0.0, 1.0);
         vMark = mk.rgb;
-        float dc = distance(wp0.xz, cameraPosition.xz);
+        float dc = distance(wp0.xz, uCam.xz); // 第53版: Lambert の材質には cameraPosition が渡らない（原点のままだった）ので、自分で渡す
         transformed.y *= (1.0 - 0.7 * mk.r) * (1.0 - 0.7 * mk.b) * (1.0 - smoothstep(${(far * 0.72).toFixed(1)}, ${far.toFixed(1)}, dc));
         float stiff = 1.0 - mk.g * 0.92;
         float w = sin(uTime * 1.6 + wp0.x * 0.31 + wp0.z * 0.23) * 0.6 + sin(uTime * 2.7 + wp0.x * 0.9 - wp0.z * 0.6) * 0.25 + 0.25;
@@ -1932,7 +1932,7 @@
     const g = new THREE.Group(); decor.field = g; FLD.g = g; scene.add(g); g.visible = false;
     stageSolids.field = [];
     const S = stageSolids.field;
-    FLD.uni = { uTime: { value: 0 }, uDomain: { value: 0 }, uMark: { value: null } };
+    FLD.uni = { uCam: { value: new THREE.Vector3() }, uTime: { value: 0 }, uDomain: { value: 0 }, uMark: { value: null } };
     FLD.mark = new Uint8Array(MARK_N * MARK_N * 4);
     FLD.markTex = new THREE.DataTexture(FLD.mark, MARK_N, MARK_N, THREE.RGBAFormat);
     FLD.markTex.magFilter = THREE.LinearFilter; FLD.markTex.minFilter = THREE.LinearFilter; FLD.markTex.needsUpdate = true;
@@ -1950,8 +1950,8 @@
     groundTex.field = { inner: gIn, outer: gOut };
     // まわりの丘（極座標の網。草の模様は世界の位置で貼る）
     {
-      const RS = [48.5, 50, 52, 55, 59, 64, 70, 77, 85, 95, 108, 125, 150, 190, 240], AN = 120, pos = [], col = [], uv = [], idx = [];
-      RS.forEach((r) => { for (let i = 0; i <= AN; i++) { const a = (i / AN) * Math.PI * 2, x = Math.cos(a) * r, z = Math.sin(a) * r, h = r < 49 ? 0.02 : hillH(x, z) + 0.02; pos.push(x, h, z); uv.push(x / 5, z / 5); const n = 0.82 + 0.18 * Math.sin(a * 11 + r * 0.3) + Math.min(0.15, h * 0.012); col.push(n * 0.95, n, n * 0.9); } });
+      const RS = [122.5, 124, 127, 131, 136, 143, 152, 164, 180, 200, 228, 265, 315, 380, 450], AN = 160, pos = [], col = [], uv = [], idx = [];
+      RS.forEach((r) => { for (let i = 0; i <= AN; i++) { const a = (i / AN) * Math.PI * 2, x = Math.cos(a) * r, z = Math.sin(a) * r, h = r < 123 ? 0.02 : hillH(x, z) + 0.02; pos.push(x, h, z); uv.push(x / 5, z / 5); const n = 0.82 + 0.18 * Math.sin(a * 11 + r * 0.3) + Math.min(0.15, h * 0.012); col.push(n * 0.95, n, n * 0.9); } });
       for (let j = 0; j < RS.length - 1; j++) for (let i = 0; i < AN; i++) { const a = j * (AN + 1) + i, b = a + AN + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
       const hg = new THREE.BufferGeometry();
       hg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); hg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); hg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
@@ -1964,12 +1964,12 @@
     let seed = 5252; const rr = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     const AS = MG.Assets;
     const trees = [];
-    for (let i = 0; i < 150; i++) { const a = rr() * Math.PI * 2, r = 57 + rr() * 45, x = Math.cos(a) * r, z = Math.sin(a) * r; if (Math.abs(x) < 9 && z > 45 && z < 75) continue; trees.push({ x, z, y: hillH(x, z) - 0.15, h: 8 + rr() * 7, ry: rr() * 6.28 }); }
+    for (let i = 0; i < 320; i++) { const a = rr() * Math.PI * 2, r = 131 + rr() * 75, x = Math.cos(a) * r, z = Math.sin(a) * r; trees.push({ x, z, y: hillH(x, z) - 0.15, h: 8 + rr() * 7, ry: rr() * 6.28 }); }
     if (AS && AS.modelInfo('tree1') && AS.modelInfo('tree2')) {
       const big = { tree1: [], tree2: [] }, leafTint = () => new THREE.Color(0.85 + rr() * 0.3, 0.9 + rr() * 0.22, 0.75 + rr() * 0.2);
       trees.forEach((t) => { const k = rr() < 0.5 ? 'tree2' : 'tree1'; big[k].push({ x: t.x, z: t.z, y: t.y, s: t.h / AS.modelInfo(k).height, ry: t.ry, tint: leafTint() }); });
       Object.entries(big).forEach(([k, l]) => AS.instances(k, l, g));
-      if (AS.modelInfo('rock2')) { const rocks = []; for (let i = 0; i < 26; i++) { const a = rr() * Math.PI * 2, r = 50 + rr() * 22, x = Math.cos(a) * r, z = Math.sin(a) * r; const sc = 0.9 + rr() * 1.6; rocks.push({ x, z, y: hillH(x, z) - 0.2 * sc, s: sc, ry: rr() * 6.28 }); } AS.instances('rock2', rocks, g); }
+      if (AS.modelInfo('rock2')) { const rocks = []; for (let i = 0; i < 46; i++) { const a = rr() * Math.PI * 2, r = 124 + rr() * 34, x = Math.cos(a) * r, z = Math.sin(a) * r; const sc = 0.9 + rr() * 1.6; rocks.push({ x, z, y: hillH(x, z) - 0.2 * sc, s: sc, ry: rr() * 6.28 }); } AS.instances('rock2', rocks, g); }
     } else {
       const bark = new THREE.MeshLambertMaterial({ color: 0x5a3a24 }), leaf = new THREE.MeshLambertMaterial({ color: 0x3f7a2c, flatShading: true });
       const tr = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.25, 0.35, 1, 6), bark, trees.length), lf = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), leaf, trees.length);
@@ -1980,7 +1980,8 @@
     // 原っぱの中の大岩（盾にできる。苔の色）
     const rockM = new THREE.MeshStandardMaterial({ color: 0x8a8a7e, roughness: 0.95, flatShading: true });
     const mossM = new THREE.MeshStandardMaterial({ color: 0x5a7a34, roughness: 1, flatShading: true });
-    [[-22, 8, 2.2], [24, 4, 2.6], [-14, -26, 2.0], [16, -24, 1.8], [-34, -6, 2.4], [33, -14, 2.0], [6, 22, 1.6]].forEach(([x, z, r], i) => {
+    [[-22, 8, 2.2], [24, 4, 2.6], [-14, -26, 2.0], [16, -24, 1.8], [-34, -6, 2.4], [33, -14, 2.0], [6, 22, 1.6], // 第53版: 広げた分の大岩
+      [-52, 40, 3.0], [48, 52, 2.6], [-70, -18, 3.4], [66, -30, 3.0], [-40, -64, 2.8], [30, -78, 3.2], [-88, 30, 2.6], [86, 10, 3.0], [-20, 70, 2.2], [22, 76, 2.4], [0, -50, 2.6], [-62, -82, 3.6], [70, -72, 2.8], [-96, -40, 3.0], [96, 46, 3.2], [40, 96, 2.0], [-44, 92, 2.4]].forEach(([x, z, r], i) => {
       const geo = new THREE.IcosahedronGeometry(r, 1), pa = geo.attributes.position;
       for (let q = 0; q < pa.count; q++) { const k = 0.82 + prand(pa.getX(q) * 3 + i, pa.getY(q) * 3, pa.getZ(q) * 3) * 0.35; pa.setXYZ(q, pa.getX(q) * k, pa.getY(q) * k * 0.8, pa.getZ(q) * k); }
       geo.computeVertexNormals();
@@ -1988,19 +1989,19 @@
       const moss = new THREE.Mesh(new THREE.SphereGeometry(r * 0.92, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.32), mossM); moss.position.set(x, r * 0.62, z); moss.scale.set(1, 0.55, 1); g.add(moss);
       addSolid(S, x, z, r * 0.78, r * 0.78, r * 1.25);
     });
-    // 草（16m 四方のかたまりごとに分けて、画面の外のかたまりは描かない）
+    // 草（16m 四方のかたまりごとに分けて、画面の外のかたまりと、遠いかたまりは描かない）
     const tuft = [tuftGeometry(11), tuftGeometry(23), tuftGeometry(37)];
-    const grassMat = swayMaterial(0.95, 52), flowerMat = swayMaterial(0.5, 40);
-    const CELL = 16, NC = 8, H0 = NC * CELL / 2, col = new THREE.Color(), mt = new THREE.Matrix4();
+    const grassMat = swayMaterial(0.95, 62), flowerMat = swayMaterial(0.5, 48);
+    const CELL = 16, NC = 16, H0 = NC * CELL / 2, col = new THREE.Color(), mt = new THREE.Matrix4();
     const flowerCols = ['#4a6cff', '#3f5ae8', '#ff4a5a', '#ff7ab0', '#ffffff', '#ffe066', '#b07aff'];
     for (let cz = 0; cz < NC; cz++) for (let cx = 0; cx < NC; cx++) {
-      const x0 = -H0 + cx * CELL, z0 = -H0 + cz * CELL, list = [], fl = [];
+      const x0 = -H0 + cx * CELL, z0 = -H0 + cz * CELL, list = [], fl = [], cell = { x: x0 + CELL / 2, z: z0 + CELL / 2, ms: [] };
       for (let i = 0; i < 300; i++) {
         const x = x0 + rr() * CELL, z = z0 + rr() * CELL, r = Math.hypot(x, z);
-        if (r > 55) continue;
-        if (Math.abs(x) < 2.2 && z > 34 && z < 44) continue; // 帰還の門の前は短く刈ってある
+        if (r > 128) continue;
+        if (Math.abs(x) < 2.2 && z > 94 && z < 106) continue; // 帰還の門の前は短く刈ってある
         list.push([x, hillH(x, z), z, 0.75 + rr() * 0.6]);
-        if (rr() < 0.32 && r < 50) fl.push([x + rr() - 0.5, z + rr() - 0.5, flowerCols[(rr() * flowerCols.length) | 0], 0.8 + rr() * 0.6]);
+        if (rr() < 0.32 && r < 122) fl.push([x + rr() - 0.5, z + rr() - 0.5, flowerCols[(rr() * flowerCols.length) | 0], 0.8 + rr() * 0.6]);
       }
       if (!list.length) continue;
       const parts = [[], [], []]; list.forEach((p, i) => parts[i % 3].push(p));
@@ -2012,33 +2013,34 @@
         const im = new THREE.InstancedMesh(geo, grassMat, pl.length);
         pl.forEach(([x, y, z, s], i) => { mt.makeScale(s, s * (0.85 + ((i * 7) % 5) * 0.08), s).setPosition(x, y, z); im.setMatrixAt(i, mt); const v = 0.85 + ((i * 13) % 7) * 0.05; col.setRGB(v, v * (0.95 + ((i * 3) % 4) * 0.03), v * 0.9); im.setColorAt(i, col); });
         im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
-        g.add(im); FLD.grassN += pl.length;
+        g.add(im); cell.ms.push(im); FLD.grassN += pl.length;
       });
       if (fl.length) {
         const geo = flowerGeometry(); geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(x0 + CELL / 2, 1, z0 + CELL / 2), CELL * 0.75 + 1);
         const im = new THREE.InstancedMesh(geo, flowerMat, fl.length);
         fl.forEach(([x, z, c, s], i) => { mt.makeScale(s, s, s).setPosition(x, hillH(x, z), z); im.setMatrixAt(i, mt); col.set(c); im.setColorAt(i, col); });
         im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
-        g.add(im); FLD.flowerN += fl.length;
+        g.add(im); cell.ms.push(im); FLD.flowerN += fl.length;
       }
+      FLD.cells.push(cell);
     }
     // 帰還の門（南）: 白い石の輪と、青い渦
     {
       const stone = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.85, flatShading: true });
-      const z = 42;
+      const z = 104;
       [-1, 1].forEach((sd) => { const p = new THREE.Mesh(new THREE.BoxGeometry(1.1, 5.4, 1.1), stone); p.position.set(sd * 2.9, 2.7, z); g.add(p); addSolid(S, sd * 2.9, z, 0.6, 0.6, 5.4); });
       const top = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.9, 1.3), stone); top.position.set(0, 5.8, z); g.add(top);
       const m = new THREE.Mesh(new THREE.CircleGeometry(2.4, 40), new THREE.MeshBasicMaterial({ map: FX.circleTex, color: 0x4fa8ff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
       m.position.set(0, 2.7, z); g.add(m); FLD.portal = m;
       const gl = FX.glowSprite('#4fa8ff', 6); gl.position.set(0, 2.7, z); g.add(gl);
-      const sign = makeSignboard('村へ帰る', Object.assign({ sub: 'TO VILLAGE', w: 2.6, h: 1.0, posts: 1.1 }, WOOD_SIGN)); sign.position.set(5.2, 0, 39.5); sign.rotation.y = Math.PI - 0.35; g.add(sign);
+      const sign = makeSignboard('村へ帰る', Object.assign({ sub: 'TO VILLAGE', w: 2.6, h: 1.0, posts: 1.1 }, WOOD_SIGN)); sign.position.set(5.2, 0, 101.5); sign.rotation.y = Math.PI - 0.35; g.add(sign);
     }
     // 第3段階: 浮かぶ遺跡（ふだんは地面の下）と、地面の金の魔法陣
     {
       const st = new THREE.MeshStandardMaterial({ color: 0xcfc6b4, roughness: 0.8, flatShading: true, emissive: 0x302818, emissiveIntensity: 0.4 });
       const rune = new THREE.MeshBasicMaterial({ color: 0xffd36a, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
-      for (let i = 0; i < 12; i++) {
-        const a = (i / 12) * Math.PI * 2 + 0.2, r = 34 + (i % 3) * 4, x = Math.cos(a) * r, z = Math.sin(a) * r, o = new THREE.Group();
+      for (let i = 0; i < 20; i++) {
+        const a = (i / 20) * Math.PI * 2 + 0.2, r = 58 + (i % 4) * 13, x = Math.cos(a) * r, z = Math.sin(a) * r, o = new THREE.Group();
         if (i % 3 === 0) { // 折れた柱
           const h = 5 + (i % 4); const c = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, h, 10), st); c.position.y = h / 2; o.add(c);
           const cap = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.6, 2.4), st); cap.position.y = h + 0.3; o.add(cap);
@@ -2049,21 +2051,55 @@
           const sl = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.7, 2.2), st); sl.position.y = 0.4; o.add(sl);
           const ln = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.12), rune); ln.rotation.x = -Math.PI / 2; ln.position.y = 0.76; o.add(ln);
         }
-        o.position.set(x, -16, z); o.rotation.y = -a + Math.PI / 2; g.add(o);
-        FLD.ruins.push({ o, x, z, fy: (i % 3 === 0 ? 0 : 3 + (i % 4) * 1.6), ph: i * 1.7, spin: (i % 3 === 2 ? 0.15 : 0) * (i % 2 ? 1 : -1) });
+        o.position.set(x, -30, z); o.rotation.y = -a + Math.PI / 2; o.scale.setScalar(1.7 + (i % 3) * 0.3); g.add(o);
+        FLD.ruins.push({ o, x, z, fy: (i % 3 === 0 ? 0 : 6 + (i % 5) * 3.5), ph: i * 1.7, spin: (i % 3 === 2 ? 0.15 : 0) * (i % 2 ? 1 : -1) });
       }
       FLD.circleMat = new THREE.MeshBasicMaterial({ map: domainCircleTex(), color: 0xffcf6a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
-      const cm = new THREE.Mesh(new THREE.PlaneGeometry(86, 86), FLD.circleMat); cm.rotation.x = -Math.PI / 2; cm.position.y = 0.06; cm.visible = false; g.add(cm); FLD.circle = cm;
+      const cm = new THREE.Mesh(new THREE.PlaneGeometry(232, 232), FLD.circleMat); cm.rotation.x = -Math.PI / 2; cm.position.y = 0.06; cm.visible = false; g.add(cm); FLD.circle = cm;
+    }
+    // 第53版: 天の領域の空に走る「空間の裂け目」（黒い割れ目と、光るふち）
+    {
+      const voidM = new THREE.MeshBasicMaterial({ map: W.crackTex(true), color: 0x000000, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, fog: false });
+      const glowM = new THREE.MeshBasicMaterial({ map: W.crackTex(false), color: 0x9ad8ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + rr() * 0.3, r = 70 + rr() * 90, y = 34 + rr() * 50, sz = 26 + rr() * 34, o = new THREE.Group();
+        const v = new THREE.Mesh(new THREE.PlaneGeometry(sz, sz), voidM), gl = new THREE.Mesh(new THREE.PlaneGeometry(sz, sz), glowM);
+        gl.position.z = 0.05; o.add(v, gl); o.position.set(Math.cos(a) * r, y, Math.sin(a) * r); o.lookAt(0, y * 0.4, 0); o.rotateZ(rr() * 6.28); o.visible = false; g.add(o);
+        FLD.rifts.push({ o, ph: rr() * 6.28 });
+      }
+      FLD.riftM = [voidM, glowM];
     }
     stash.field = { props: [], pillars: [], walls: [] };
   }
+  // 第53版: ひび割れの模様（thick: 黒い裂け目用の太い線 / そうでなければ光るふち用の細い線）。中心から枝分かれして広がる
+  const crackCache = {};
+  W.crackTex = function (thick) {
+    const key = thick ? 't' : 'n';
+    if (crackCache[key]) return crackCache[key];
+    let sd = 777; const rn = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+    crackCache[key] = FX.canvasTex(512, 512, (c, w) => {
+      const C = w / 2; c.clearRect(0, 0, w, w); c.lineCap = 'round'; c.lineJoin = 'round';
+      const branch = (x, y, a, len, lw, depth) => {
+        let px = x, py = y;
+        const n = 5 + ((rn() * 4) | 0);
+        c.lineWidth = lw * (thick ? 2.6 : 1); c.strokeStyle = thick ? 'rgba(255,255,255,0.95)' : '#ffffff';
+        c.beginPath(); c.moveTo(px, py);
+        for (let k = 0; k < n; k++) { a += (rn() - 0.5) * 0.9; const st = len / n; px += Math.cos(a) * st; py += Math.sin(a) * st; c.lineTo(px, py); if (depth < 2 && rn() < 0.35) { c.stroke(); branch(px, py, a + (rn() < 0.5 ? -1 : 1) * (0.5 + rn() * 0.7), len * 0.45, lw * 0.6, depth + 1); c.lineWidth = lw * (thick ? 2.6 : 1); c.beginPath(); c.moveTo(px, py); } }
+        c.stroke();
+      };
+      if (!thick) { c.shadowColor = '#ffffff'; c.shadowBlur = 8; }
+      const m = 9; for (let k = 0; k < m; k++) branch(C, C, (k / m) * Math.PI * 2 + rn() * 0.4, 150 + rn() * 90, 5, 0);
+      c.lineWidth = thick ? 6 : 2.5; [40, 95].forEach((r) => { c.beginPath(); for (let k = 0; k <= 14; k++) { const aa = (k / 14) * Math.PI * 2, rr2 = r * (0.85 + rn() * 0.3); if (k) c.lineTo(C + Math.cos(aa) * rr2, C + Math.sin(aa) * rr2); else c.moveTo(C + Math.cos(aa) * rr2, C + Math.sin(aa) * rr2); } c.stroke(); });
+    });
+    return crackCache[key];
+  };
   // 草の反応を描く（p: 中心, r: 半径, kind: 'burn' 焦げ / 'frost' 凍り / 'flat' なびき / 'heal' 元に戻す, k: 強さ 0〜1）
   W.fieldMark = function (p, r, kind, k) {
     if (W.stage !== 'field' || !FLD.mark || !p) return false;
     k = k == null ? 1 : k; r = Math.max(0.8, Math.min(14, r));
-    const M = FLD.mark, x0 = Math.floor(p.x + 64 - r), x1 = Math.ceil(p.x + 64 + r), z0 = Math.floor(p.z + 64 - r), z1 = Math.ceil(p.z + 64 + r);
+    const M = FLD.mark, x0 = Math.floor(p.x + MARK_H - r), x1 = Math.ceil(p.x + MARK_H + r), z0 = Math.floor(p.z + MARK_H - r), z1 = Math.ceil(p.z + MARK_H + r);
     for (let z = Math.max(0, z0); z <= Math.min(MARK_N - 1, z1); z++) for (let x = Math.max(0, x0); x <= Math.min(MARK_N - 1, x1); x++) {
-      const dx = x + 0.5 - 64 - p.x, dz = z + 0.5 - 64 - p.z, d = Math.hypot(dx, dz) / r; if (d > 1) continue;
+      const dx = x + 0.5 - MARK_H - p.x, dz = z + 0.5 - MARK_H - p.z, d = Math.hypot(dx, dz) / r; if (d > 1) continue;
       const f = (1 - d * d) * k, i = (z * MARK_N + x) * 4;
       if (kind === 'burn') { M[i] = Math.min(255, M[i] + 255 * f); M[i + 1] = Math.max(0, M[i + 1] - 200 * f); }
       else if (kind === 'frost') { M[i + 1] = Math.min(255, M[i + 1] + 255 * f); M[i] = Math.max(0, M[i] - 120 * f); }
@@ -2073,21 +2109,21 @@
     FLD.dirty = true;
     return true;
   };
-  W.fieldMarkAt = (x, z) => { if (!FLD.mark) return null; const ix = Math.floor(x + 64), iz = Math.floor(z + 64); if (ix < 0 || iz < 0 || ix >= MARK_N || iz >= MARK_N) return null; const i = (iz * MARK_N + ix) * 4, M = FLD.mark; return { burn: M[i] / 255, frost: M[i + 1] / 255, flat: M[i + 2] / 255 }; }; // 動作確認用
+  W.fieldMarkAt = (x, z) => { if (!FLD.mark) return null; const ix = Math.floor(x + MARK_H), iz = Math.floor(z + MARK_H); if (ix < 0 || iz < 0 || ix >= MARK_N || iz >= MARK_N) return null; const i = (iz * MARK_N + ix) * 4, M = FLD.mark; return { burn: M[i] / 255, frost: M[i + 1] / 255, flat: M[i + 2] / 255 }; }; // 動作確認用
   // 天の領域（第3段階）: 0 = ふつうの草原 → 1 = 星空と浮かぶ遺跡
   W.fieldDomain = function (k, instant) { FLD.domainTo = Math.max(0, Math.min(1, k)); if (instant) FLD.domain = FLD.domainTo; };
   // 草原を戦いの最初の状態にする（反応の跡を消す・遺跡を沈める）。帰還の門と始まりの場所を返す
   W.buildField = function (data) {
     if (!FLD.g) buildField();
     FLD.mark.fill(0); FLD.dirty = true; FLD.domain = FLD.domainTo = 0;
-    FLD.ruins.forEach((r) => { r.o.position.y = -16; r.o.visible = false; });
-    const start = { x: 0, z: 36 }, portal = { x: 0, z: 42.5 };
+    FLD.ruins.forEach((r) => { r.o.position.y = -30; r.o.visible = false; }); FLD.ruinK = 0;
+    const start = { x: 0, z: 96 }, portal = { x: 0, z: 104.5 };
     W.dun = { field: true, doors: [], signs: [], data, start, portal, stairs: { x: 0, z: -999 }, stairsOpen: false, stairsParts: [], area: 0, theme: null };
     if (W.stage === 'field') { solids = stageSolids.field; applyTime(timeK); }
     return W.dun;
   };
   function updateField(dt) {
-    FLD.uni.uTime.value += dt;
+    FLD.uni.uTime.value += dt; FLD.uni.uCam.value.copy(FLD.cam);
     // 反応の跡は少しずつ元に戻る（焦げは約 1 分、凍りは約 30 秒、なびきは約 8 秒）
     FLD.decayT -= dt;
     if (FLD.decayT <= 0) {
@@ -2102,11 +2138,19 @@
     const k = FLD.domain;
     FLD.uni.uDomain.value = k;
     if (Math.abs(timeK - k) > 1e-4) { timeK = timeTarget = k; applyTime(k); }
+    // 遠い草のかたまりは描かない（第53版: 広げたので、近くの約 60 かたまりだけ）
+    FLD.cellT = (FLD.cellT || 0) - dt;
+    if (FLD.cellT <= 0) { FLD.cellT = 0.2; const cx = FLD.cam.x, cz = FLD.cam.z; FLD.cells.forEach((c) => { const v = Math.hypot(c.x - cx, c.z - cz) < 80; if (c.ms[0].visible !== v) c.ms.forEach((m) => (m.visible = v)); }); }
+    // 遺跡は空が変わってから、ゆっくりせり上がる。空の裂け目はちらつく
+    FLD.ruinK += Math.sign(FLD.domainTo - FLD.ruinK) * Math.min(Math.abs(FLD.domainTo - FLD.ruinK), dt / 3.5);
+    const rk = FLD.ruinK;
+    FLD.rifts.forEach((r) => { r.o.visible = k > 0.3; });
+    if (FLD.riftM) { const a = Math.max(0, (k - 0.3) / 0.7); FLD.riftM[0].opacity = a * 0.85; FLD.riftM[1].opacity = a * (0.75 + Math.sin(clock * 9) * 0.12 + Math.sin(clock * 23) * 0.08); }
     FLD.ruins.forEach((r, i) => {
-      const e = Math.max(0, Math.min(1, k * 1.6 - (i % 4) * 0.12)), ee = e * e * (3 - 2 * e);
+      const e = Math.max(0, Math.min(1, rk * 1.6 - (i % 4) * 0.12)), ee = e * e * (3 - 2 * e);
       r.o.visible = e > 0.001;
       if (!r.o.visible) return;
-      r.o.position.y = -16 + (16 + r.fy) * ee + Math.sin(clock * 0.7 + r.ph) * 0.35 * ee;
+      r.o.position.y = -30 + (30 + r.fy) * ee + Math.sin(clock * 0.7 + r.ph) * 0.35 * ee;
       r.o.rotation.y += dt * r.spin;
     });
     FLD.circle.visible = k > 0.01;
@@ -2720,7 +2764,7 @@
     }
   };
 
-  W.follow = function (camPos) { sky.position.copy(camPos); };
+  W.follow = function (camPos) { sky.position.copy(camPos); FLD.cam.copy(camPos); };
 
   W.info = () => ({
     barriers: barriers.filter((b) => b.alive).map((b) => ({ shape: b.shape, owner: b.owner, x: Math.round(b.mesh.position.x * 100) / 100, y: Math.round(b.mesh.position.y * 100) / 100, z: Math.round(b.mesh.position.z * 100) / 100 })),
