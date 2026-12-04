@@ -704,6 +704,7 @@
 
   function damage(t, d, color, crit, by, tag) {
     if (!t.alive) return 0;
+    if (t.skInv > 0) { if (st.time - (t.invPop || 0) > 0.5) { t.invPop = st.time; popup(t.center.clone().add(new V3(0, t.r, 0)), '無効', 'pvp'); } return 0; } // 第52版: 魔導王の登場・段階が変わる間
     if (t.isEnemy && t.kind && MG.UI && MG.UI.onMeet) MG.UI.onMeet(t.kind); // 第43版: 戦ったモンスターは図鑑に載る
     d = Math.max(1, Math.round(d));
     t.flash = 0.16;
@@ -943,6 +944,15 @@
     FX.flash(p, c1, 2.5, 8, 0.15);
   }
 
+  // 第52版: 草原では、地面の近くの爆発に草が反応する（火・雷は焦がす、氷は凍らせる、風などはなぎ倒す）
+  function grassReact(p, radius, e) {
+    if (!W.fieldMark || p.y - W.heightAt(p.x, p.z) > radius + 1.5) return;
+    const r = Math.min(9, 0.8 + radius * 1.1);
+    if (e === 'fire' || e === 'plasma' || e === 'lightning') { W.fieldMark(p, r, 'burn', 1); W.fieldMark(p, r * 1.2, 'flat', 0.5); }
+    else if (e === 'ice' || e === 'crystal') W.fieldMark(p, r * 1.15, 'frost', 1);
+    else if (e === 'wind' || e === 'force' || e === 'sound' || e === 'vacuum' || e === 'magnet') W.fieldMark(p, r * 1.4, 'flat', 1);
+    else W.fieldMark(p, r, 'flat', 0.6);
+  }
   function explode(p, radius, dmg, spec, direct, o) {
     if (W.blastIcePillars && !(spec && spec.remote)) W.blastIcePillars(p, radius, dmg); // 第43版: 爆発は氷の柱も壊す
     o = o || {};
@@ -951,6 +961,7 @@
     FX.emit(pp, { count: Math.min(260, 30 + radius * 14), c1, c2, speed: radius * 3.2, life: 0.6, size: 0.55 + radius * 0.12, drag: 3, rainbow: spec.rainbow });
     FX.emit(pp, { count: Math.min(80, 10 + radius * 4), c1: '#ffffff', c2, speed: radius * 1.4, life: 0.3, size: 1.1 + radius * 0.25, drag: 4 });
     const e = spec.element;
+    if (W.stage === 'field') grassReact(p, radius, e);
     if (e === 'fire' || e === 'plasma') FX.emit(pp, { count: 24, c1: '#ff7a2a', c2: '#ffd24a', speed: 6, up: 4, gravity: 7, life: 1.3, size: 0.22 });
     if (e === 'ice' || e === 'crystal') FX.emit(pp, { count: 30, c1: '#dff8ff', c2: c1, speed: 7, up: 3, gravity: 14, drag: 0.5, life: 1, size: 0.25 });
     if (e === 'earth' || e === 'metal') FX.emit(pp, { count: 30, c1: '#8a6a4a', c2: '#d0b090', speed: 8, up: 5, gravity: 18, drag: 0.4, life: 1.2, size: 0.3 });
@@ -1251,7 +1262,7 @@
       if (!remove && p.pos.y <= gyP + 0.05) {
         p.pos.y = gyP + 0.05;
         if (EXPLOSIVE[p.kind]) explode(p.pos, p.explodeR, p.dmg, p.spec, null);
-        else smallBurst(p.pos, p.spec, p.isShard ? 0.5 : 0.8);
+        else { smallBurst(p.pos, p.spec, p.isShard ? 0.5 : 0.8); if (W.stage === 'field') grassReact(p.pos, p.isShard ? 0.6 : 1.2, p.spec.element); } // 第52版: 魔弾が落ちたところの草も反応する
         remove = true;
       }
       if (!remove && p.life <= 0) {
@@ -2921,7 +2932,7 @@
             continue;
           }
           if (tg.center.distanceTo(c) < R + tg.r * 0.3) {
-            if (noPush(tg, spec)) continue;
+            if (noPush(tg, spec) || tg.skInv > 0) continue;
             if (spec.rec) spec.rec.add(Math.max(0, tg.hp));
             popup(tg.center.clone().add(new V3(0, 1, 0)), '消滅', 'pierce');
             tg.hp = 0; drawBar(tg);
@@ -3923,7 +3934,7 @@
   // ======================================================================
   //  毎フレームの更新
   // ======================================================================
-  const groundKind = () => (W.stage === 'dungeon' ? 'cave' : W.stage === 'arena' ? 'sand' : W.stage === 'town' ? 'dirt' : 'stone');
+  const groundKind = () => (W.stage === 'dungeon' ? 'cave' : W.stage === 'field' ? 'dirt' : W.stage === 'arena' ? 'sand' : W.stage === 'town' ? 'dirt' : 'stone');
   // 歩く動き（walk）が半周進むたびに足音を鳴らす（敵・召喚獣・友達）
   function stepSound(t, kind, k, speed) {
     const ph = Math.floor(t.walk / Math.PI);
@@ -4116,6 +4127,7 @@
     }
     W.follow(camera.position);
     renderer.render(scene, camera);
+    if (st.shatterReq) { st.shatterReq = false; if (MG.UI && MG.UI.shatter) MG.UI.shatter(renderer.domElement); } // 第52版: 描いた直後の画面を割る
     if (EF.ready) EF.draw(st.running && (!st.paused || M.on || CO.on) ? dt : 0, camera, renderer);
     if (MG.UI) MG.UI.updateHud();
   }
@@ -4208,7 +4220,7 @@
   // 保存する中身。探索中は「今の階に着いた時点」を保存する。倒れて失うと決まったあとは、失ったあとの中身を保存する
   G.getProgress = function () {
     if (D.on && D.run) {
-      if (D.lost) return Object.assign(progNow(), { prog: RP.cloneProgress(D.run.snapshot) });
+      if (D.lost && !D.field) return Object.assign(progNow(), { prog: RP.cloneProgress(D.run.snapshot) });
       if (D.cp) return JSON.parse(JSON.stringify(D.cp));
     } else if (pendingRun) return Object.assign(progNow(), { run: pendingRun });
     return progNow();
@@ -4280,9 +4292,9 @@
   };
   // 近くにある「入れる場所」（村の神殿・店・門、練習場の門、ダンジョンの階段・ポータル）
   function spotsHere() {
-    if (W.stage === 'dungeon' && D.on && W.dun) {
+    if ((W.stage === 'dungeon' || W.stage === 'field') && D.on && W.dun) {
       // 第33版: 帰還ポータルは輪の中、下の階への穴は穴の上に入ると使える
-      const out = [{ id: 'portal', label: '帰還ポータル', x: W.dun.portal.x, z: W.dun.portal.z, r: 2.8, hint: '村へ帰る（拾った物を持ち帰る）', touch: { x: W.dun.portal.x, z: W.dun.portal.z, r: 1.4 } }];
+      const out = [{ id: 'portal', label: '帰還ポータル', x: W.dun.portal.x, z: W.dun.portal.z, r: 2.8, hint: D.field ? '村へ帰る' : '村へ帰る（拾った物を持ち帰る）', touch: { x: W.dun.portal.x, z: W.dun.portal.z, r: 1.4 } }];
       out[0].confirm = true; // 第37版: 帰還ポータルは、触れると確認画面を出す
       // 第37版: 守護者の部屋の重い扉（F キーで開ける・閉める）
       (W.dun.doors || []).forEach((d, i) => out.push({ id: 'door' + i + (d.sealed ? 's' : d.open ? 'o' : 'c'), door: i, label: '扉', x: d.x, z: d.z, r: 3.4, hint: d.sealed ? '守護者を倒すまで開かない' : d.open ? '扉を閉める' : '重い扉を開ける' }));
@@ -4313,7 +4325,7 @@
         const inside = inTouch(s);
         // 帰還ポータル: 触れると確認画面。いったん外へ出るまでは、もう一度は出さない
         if (s.confirm) { if (inside && !portalHold && touchCd <= 0 && !M.on && !st.paused) { portalHold = true; if (MG.UI && MG.UI.confirmPortal) MG.UI.confirmPortal(D.run); else enterSpot(s); } if (!inside) portalHold = false; continue; }
-        if (s.id === 'dungeon' && CO.on) { if (inside && !entryHold && !st.paused && touchCd <= 0) { entryHold = true; enterSpot(s); } if (!inside) entryHold = false; continue; }
+        if ((s.id === 'dungeon' || s.id === 'field') && CO.on) { if (inside && !entryHold && !st.paused && touchCd <= 0) { entryHold = true; enterSpot(s); } if (!inside) entryHold = false; continue; }
         if (s.id === 'stairs' && co()) continue; // パーティーでは、全員が穴に集まると部屋主の合図で下りる
         if (touchCd <= 0 && !M.on && !st.paused && inside) { touchCd = 1.2; enterSpot(s); return; }
         continue;
@@ -4365,7 +4377,8 @@
     if (s.id === 'temple' || s.id === 'shop') { if (MG.UI) MG.UI.open(s.id); return true; }
     if (s.id === 'practice') return G.goStage('practice', W.PRACTICE_SPAWN);
     if (s.id === 'town') return G.goStage('town', [0, 27, 0]);
-    if (s.id === 'dungeon') { if (CO.on) { if (CO.hook.entrance) CO.hook.entrance(); return false; } return G.enterDungeon(); }
+    if (s.id === 'dungeon') { if (CO.on) { if (CO.hook.entrance) CO.hook.entrance('dungeon'); return false; } return G.enterDungeon(); }
+    if (s.id === 'field') { if (CO.on) { if (CO.hook.entrance) CO.hook.entrance('field'); return false; } return G.enterField(); } // 第52版
     if (s.id === 'stairs') return co() ? false : nextFloor(D.floor + 1);
     if (s.id === 'portal') return leaveDungeon('portal');
     return false;
@@ -4380,10 +4393,12 @@
   function clearDungeonThings() {
     D.chests.forEach((c) => scene.remove(c.g)); D.chests.length = 0;
     D.ebolts.forEach((b) => { scene.remove(b.glow); scene.remove(b.core); }); D.ebolts.length = 0;
+    clearSky();
   }
   G.enterDungeon = function () { return CO.on ? false : startRun(null); };
-  function startRun(party) {
+  function startRun(party, opt) {
     if (M.on || D.on) return false;
+    D.field = !!(opt && opt.field); D.fieldLv = Math.round(clamp(opt && opt.lv, 1, 99)) || 1; D.fieldWon = false; // 第52版: 草原のボス戦
     st.challenge = null;
     D.coop = !!party; CO.rev = null; CO.revTo = null;
     pendingRun = null;
@@ -4430,6 +4445,7 @@
   }
   function nextFloor(f, seed0) {
     if (!D.on) return false;
+    if (D.field) return fieldFloor(seed0);
     clearStageThings();
     if (W.stage !== 'dungeon') { W.setStage('dungeon'); if (MG.UI && MG.UI.onStage) MG.UI.onStage('dungeon'); }
     const seed = seed0 != null ? seed0 : (Math.random() * 1e9) | 0;
@@ -4469,12 +4485,59 @@
     AU.respawn();
     return true;
   }
+  // 第52版: 草原（天の魔導王と戦うだけの広い原っぱ）。仕組みはダンジョンの 1 階と同じ（パーティー・蘇生・全滅をそのまま使う）
+  function fieldFloor(seed0) {
+    clearStageThings();
+    if (W.stage !== 'field') { W.setStage('field'); if (MG.UI && MG.UI.onStage) MG.UI.onStage('field'); }
+    const seed = seed0 != null ? seed0 : (Math.random() * 1e9) | 0;
+    const data = RP.makeField(seed, D.fieldLv);
+    D.seed = seed; D.floor = RP.FIELD_FLOOR; D.data = data; D.explored = null;
+    W.buildField(data);
+    W.resetTerrain();
+    const s = W.dun.start;
+    placeAt([s.x, s.z, 0]);
+    const coNow = co();
+    CO.rev = null; CO.revTo = null; CO.lastSeq = 0;
+    if (coNow) {
+      const o = [[0, 0], [1.6, 0], [-1.6, 0], [0, 1.6]][Math.max(0, CO.ids.indexOf(CO.me)) % 4];
+      player.pos.x += o[0]; player.pos.z += o[1]; W.pushOut(player.pos, 0.45);
+    }
+    touchCd = 2;
+    D.invul = 4.5;
+    const sc = RP.fieldScale(D.fieldLv), hpK = coNow ? 1 + (CO.n - 1) * 0.8 : 1; // 人数で増えるのは HP だけ
+    data.spawns.forEach((e, i) => {
+      const t = spawnEnemy(e.type, new V3(e.x, 0, e.z), 1, Object.assign({}, sc, { hp: sc.hp * hpK }), 'e' + i);
+      if (!t) return;
+      t.pos.y = 20; t.group.position.y = 20; t.yaw = 0; t.awake = true; t.netPos.copy(t.pos);
+      t.sk = { intro: 4.4, cd: 2.5, strafe: 1, flipT: 5 }; t.skInv = 4.6; t.armsN = 2; t.skPh = 1;
+    });
+    D.cp = null; D.fieldWon = false; D.fieldT0 = st.time;
+    st.spot = null; if (MG.UI && MG.UI.onSpot) MG.UI.onSpot(null);
+    if (MG.UI && MG.UI.onFloor) MG.UI.onFloor(D.floor, true);
+    after(1.2, () => { if (D.on && D.field && MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('天の魔導王', '空を統べる、六つの腕の王'); });
+    AU.respawn();
+    return true;
+  }
+  G.enterField = function () { return CO.on ? false : startRun(null, { field: true, lv: P.prog.level }); };
   // ダンジョンを出る（how: 'portal' = 持ち帰る / 'death' = 失う / 'quit' = 対戦などで中断）
   function leaveDungeon(how, quiet) {
     if (!D.on) return false;
     const run = D.run;
     const wasCo = co();
     const sum = { how, party: wasCo, floor: D.floor, gold: run.gold, xp: run.xp, kills: run.kills, startLevel: run.startLevel, level: P.prog.level };
+    if (D.field) { // 第52版: 草原は何も持ち帰らず、倒れても何も失わない
+      Object.assign(sum, { field: true, won: !!D.fieldWon, time: Math.max(0, Math.round(st.time - (D.fieldT0 || st.time))), n: wasCo ? CO.n : 1, gold: 0, xp: 0 });
+      if (wasCo && CO.hook.left) CO.hook.left(how);
+      D.on = false; D.alive = true; D.run = null; D.cp = null; D.lost = false; D.coop = false; D.field = false; D.fieldWon = false;
+      CO.rev = null; CO.revTo = null;
+      if (wasCo) applyWandLook(MG.WAND_MAP[st.wand]);
+      resetSup();
+      applyProgress();
+      D.hp = D.maxHp; st.mp = st.mpMax;
+      G.goStage('town', [29.5, -36, Math.PI / 2]);
+      if (!quiet && MG.UI && MG.UI.onDungeonEnd) MG.UI.onDungeonEnd(sum);
+      return true;
+    }
     if (how === 'portal' || how === 'host') { // host: 部屋主との通信が切れた（全員が持ち帰って帰還）
       P.gold += run.gold;
     } else {
@@ -4513,7 +4576,7 @@
   function dungeonDeath(name) {
     const wait = co(); // パーティーでは、蘇生を待つ（全員が倒れたら全滅）
     D.hp = 0; D.alive = false; D.deadT = wait ? Infinity : 2.6;
-    D.lost = !wait; // ひとりなら、倒れた時点で失うことが決まる（再読み込みで取り消せない）
+    D.lost = !wait && !D.field; // ひとりなら、倒れた時点で失うことが決まる（再読み込みで取り消せない）
     CO.rev = null; CO.revTo = null;
     input.mouseDown = false;
     AU.down(); whiteFlash('#5a0010', 0.6);
@@ -4580,8 +4643,10 @@
     spider: ['#8a2a2a', '#ff4a4a'], goblin: ['#8ab04a', '#e8d070'], mimic: ['#c8a050', '#ff4a4a'], armor: ['#5a8aff', '#c8e0ff'], wraith: ['#7a4aff', '#c8a8ff'], gargoyle: ['#8a8a88', '#ff9a3a'],
     salamander: ['#ff6a1a', '#ffd24a'], ifrit: ['#ff5a10', '#ffe08a'], minotaur: ['#c8402a', '#ffb07a'], lich: ['#4ac8ff', '#c8a8ff'], dragon: ['#ff4a10', '#ffd24a'], iceking: ['#8ae0ff', '#ffffff'],
     // 第45版: 隠し部屋の 4 体（第44版で入れ忘れていて、攻撃や倒したときに止まっていた）
-    abyssdrake: ['#ff3a1a', '#ffb040'], frostbeast: ['#8ae0ff', '#ffffff'], arachne: ['#e8e8f0', '#9a5ad8'], starseer: ['#ffd24a', '#9a5aff'] };
-  const ENEMY_STEP = { abyssdrake: 'flap', frostbeast: 'heavy', arachne: 'soft', starseer: 'soft', slime: 'slime', skeleton: 'bone', mage: 'soft', boss: 'heavy', bat: 'flap', spider: 'soft', goblin: 'soft', mimic: 'heavy', armor: 'heavy', wraith: 'soft', gargoyle: 'flap', salamander: 'soft', ifrit: 'heavy', minotaur: 'heavy', lich: 'soft', dragon: 'heavy', iceking: 'heavy' };
+    abyssdrake: ['#ff3a1a', '#ffb040'], frostbeast: ['#8ae0ff', '#ffffff'], arachne: ['#e8e8f0', '#9a5ad8'], starseer: ['#ffd24a', '#9a5aff'],
+    // 第52版: 草原のボス
+    skylord: ['#ffd86a', '#7ad8ff'] };
+  const ENEMY_STEP = { skylord: 'soft', abyssdrake: 'flap', frostbeast: 'heavy', arachne: 'soft', starseer: 'soft', slime: 'slime', skeleton: 'bone', mage: 'soft', boss: 'heavy', bat: 'flap', spider: 'soft', goblin: 'soft', mimic: 'heavy', armor: 'heavy', wraith: 'soft', gargoyle: 'flap', salamander: 'soft', ifrit: 'heavy', minotaur: 'heavy', lich: 'soft', dragon: 'heavy', iceking: 'heavy' };
   function makeEnemyModel(kind, mats) {
     const g = new THREE.Group(), parts = {};
     const [c1, c2] = ENEMY_COL[kind];
@@ -4783,12 +4848,13 @@
         const mine = Array.isArray(share[CO.me]) ? share[CO.me] : [0, 0];
         xp = Math.round(clamp(mine[0], 0, t.xp)); gold = Math.round(clamp(mine[1], 0, t.gold));
       }
-      if (xp || gold || !co()) {
+      if ((xp || gold || !co()) && !t.E.field) {
         D.run.kills++; D.run.xp += xp; D.run.gold += gold;
         popup(c.clone().add(new V3(0, 1, 0)), `+${xp} EXP  +${gold} G`, 'score');
         if (!D.lost) G.gainXp(xp);
       }
-      if (t.E.boss) { W.setStairsOpen(true); popup(ahead(3, 0.4), '守護者を倒した！ 下の階への道が開いた', 'pierce'); AU.secret(); }
+      if (t.E.field) skyVictory(t);
+      else if (t.E.boss) { W.setStairsOpen(true); popup(ahead(3, 0.4), '守護者を倒した！ 下の階への道が開いた', 'pierce'); AU.secret(); }
     }
   }
   // 戻り値 true: 消え終わったので一覧から外す
@@ -4799,6 +4865,7 @@
     t.group.scale.setScalar(Math.max(0.01, 1 - Math.pow(1 - t.spawnT, 3)));
     applyPop(t, dt);
     if (t.flash > 0) t.flash -= dt;
+    if (E.field) { if (t.skInv > 0) t.skInv -= dt; skyPhase(t); } // 第52版: 段階は HP で決まるので、どの画面でも同じになる
     if (!isSim()) return enemyPuppet(t, dt);
     if (t.burnT > 0) { t.burnT -= dt; t.burnAcc += t.burnDps * dt; if (Math.random() < 0.4) FX.emit(t.center, { count: 1, c1: '#ff6a1a', c2: '#ffd24a', speed: 0.6, up: 2.5, jitter: t.r * 0.7, life: 0.6, size: 0.4, drag: 0.5 }); if (t.burnAcc >= 4) { const d = Math.floor(t.burnAcc); t.burnAcc -= d; const dd = damage(t, d, null, false, t.burnBy); if (t.burnRec) t.burnRec.add(dd); if (!t.alive) return false; } }
     if (t.freezeT > 0) { t.freezeT -= dt; if (t.freezeT <= 0) t.frozenHard = false; }
@@ -4809,6 +4876,7 @@
     t.prevHp = t.hp;
     const slow = t.freezeT > 0 ? (t.frozenHard ? 0.08 : 0.45) : 1;
     const ppl = standing(), anyUp = ppl.length > 0;
+    if (E.field) return skylordStep(t, dt, ppl, slow);
     if (E.mimic && !t.awake && ppl.some((q) => flatDist(q.center, t.pos) < 2.6)) { t.awake = true; t.bar.visible = true; popup(t.center.clone().add(new V3(0, 1.4, 0)), 'ミミックだ！', 'pvp'); AU.hit('force', ap(t.center)); }
     if (!E.mimic && !t.awake && ppl.some((q) => flatDist(q.center, t.pos) < (E.boss ? 22 : 15) && W.solidOnSegment(t.center, new V3(q.center.x, q.center.y + 0.4, q.center.z)) == null)) { t.awake = true; t.bar.visible = true; popup(t.center.clone().add(new V3(0, 1.2, 0)), '!', 'pvp'); }
     let speed = 0;
@@ -4950,6 +5018,262 @@
     }
   }
   // ======================================================================
+  //  第52版: 天の魔導王（草原のボス）
+  //  段階: HP が 66% と 33% を切ると、腕が 2 → 4 → 6 本に増え、技が増える。第3段階で草原が「天の領域」に変わる。
+  //  段階が変わる間と、登場の間は攻撃が効かない（skInv）。段階は HP から決めるので、仲間の画面でも同じになる。
+  //  技は受け持ちが決めて 'bsk' で全員に送る。当たったかは、それぞれの画面で自分について決める（魔弾と同じ）
+  //   swords 光剣の門: 空に魔法陣を並べ、そこから光の剣を撃つ（よけられる）
+  //   orbs   光球: 扇形の魔弾（ふつうの敵と同じ仕組み）
+  //   repel  退けの陣: 近くに寄った人がいると、足もとの大きな陣が少しして弾ける
+  //   rain   星の雨（第2段階から）: 人のまわりの地面に赤い輪が出て、少しして空から光の剣が落ちる
+  //   nova   天の環（第3段階）: 地面をはう光の輪が広がる。跳べばよけられる
+  // ======================================================================
+  const SKY = { fx: [], tex: null, blade: null };
+  const SKY_COL = ['#ffd86a', '#7ad8ff'];
+  function skyCircleTex() {
+    if (SKY.tex) return SKY.tex;
+    SKY.tex = FX.canvasTex(256, 256, (c, w) => {
+      const C = w / 2; c.clearRect(0, 0, w, w); c.strokeStyle = '#ffffff'; c.fillStyle = '#ffffff'; c.lineCap = 'round';
+      const ring = (r, lw) => { c.lineWidth = lw; c.beginPath(); c.arc(C, C, r, 0, Math.PI * 2); c.stroke(); };
+      ring(122, 7); ring(110, 2.5); ring(72, 5); ring(30, 4);
+      for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2; c.lineWidth = 3; c.beginPath(); c.moveTo(C + Math.cos(a) * 74, C + Math.sin(a) * 74); c.lineTo(C + Math.cos(a) * 106, C + Math.sin(a) * 106); c.stroke(); }
+      c.lineWidth = 3.5;
+      [0, Math.PI].forEach((o) => { c.beginPath(); for (let k = 0; k <= 3; k++) { const a = o - Math.PI / 2 + (k * Math.PI * 2) / 3, x = C + Math.cos(a) * 72, y = C + Math.sin(a) * 72; if (k) c.lineTo(x, y); else c.moveTo(x, y); } c.stroke(); }); // 六芒星
+      for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2 + 0.2; c.beginPath(); c.arc(C + Math.cos(a) * 116, C + Math.sin(a) * 116, 6, 0, Math.PI * 2); c.fill(); }
+    });
+    return SKY.tex;
+  }
+  const skyAdd = (o) => { SKY.fx.push(o); return o; };
+  function updateSky(dt) { for (let i = SKY.fx.length - 1; i >= 0; i--) { const o = SKY.fx[i]; if (o.upd(dt)) { o.end(); SKY.fx.splice(i, 1); } } }
+  function clearSky() { SKY.fx.forEach((o) => o.end()); SKY.fx.length = 0; }
+  // 線分 a→b と点 p の距離
+  function segDist(a, b, p) { const ab = b.clone().sub(a), L2 = ab.lengthSq(); const k = L2 > 1e-9 ? Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / L2)) : 0; return a.clone().addScaledVector(ab, k).distanceTo(p); }
+  // 魔法陣（normal の向きを向く。life 秒で消える）
+  function circleFx(pos, normal, size, color, life) {
+    const mat = new THREE.MeshBasicMaterial({ map: skyCircleTex(), color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat); m.position.copy(pos); m.lookAt(pos.clone().add(normal)); scene.add(m);
+    const gl = FX.glowSprite(color, size * 1.1); gl.material = gl.material.clone(); gl.material.opacity = 0; gl.position.copy(pos); scene.add(gl);
+    let t = 0; const sp = Math.random() < 0.5 ? -1.6 : 1.6;
+    return skyAdd({
+      upd(dt) { t += dt; const a = Math.min(1, t / 0.3) * Math.min(1, Math.max(0, (life - t) / 0.35)); mat.opacity = a * 0.95; gl.material.opacity = a * 0.45; m.scale.setScalar(0.4 + 0.6 * Math.min(1, t / 0.3)); m.rotateZ(dt * sp); return t >= life; },
+      end() { scene.remove(m); scene.remove(gl); m.geometry.dispose(); mat.dispose(); gl.material.dispose(); },
+    });
+  }
+  // 光の剣（from から to へ飛ぶ。delay 秒後に出る。dmg が 0 なら見た目だけ）
+  function swordFx(from, to, speed, dmg, color, delay, onLand) {
+    if (!SKY.blade) { SKY.blade = new THREE.OctahedronGeometry(1, 0); SKY.blade.scale(0.11, 0.045, 1.3); }
+    const g = new THREE.Group();
+    const core = new THREE.Mesh(SKY.blade, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    const haloM = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false });
+    const halo = new THREE.Mesh(SKY.blade, haloM); halo.scale.set(2.6, 2.6, 1.15);
+    const guardM = new THREE.MeshBasicMaterial({ color: 0xffe08a }), guard = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.07, 0.1), guardM); guard.position.z = -1.05;
+    g.add(core, halo, guard); g.position.copy(from); g.visible = false; scene.add(g);
+    const dir = to.clone().sub(from); if (dir.lengthSq() < 1e-6) dir.set(0, -1, 0); dir.normalize();
+    const vel = dir.clone().multiplyScalar(speed); g.lookAt(from.clone().add(dir));
+    let t = -delay;
+    return skyAdd({
+      upd(dt) {
+        t += dt; if (t < 0) return false;
+        if (!g.visible) { g.visible = true; if (dmg) AU.cast('light'); }
+        const prev = g.position.clone(); g.position.addScaledVector(vel, dt);
+        if (Math.random() < 0.8) FX.emit(g.position, { count: 1, c1: color, c2: '#ffffff', speed: 0.3, life: 0.35, size: 0.4, drag: 2 });
+        let done = t > 3.5, hitP = null;
+        const pc = new V3(player.pos.x, player.pos.y + 1, player.pos.z);
+        if (!done && dmg && D.alive && segDist(prev, g.position, pc) < 0.9) { hurtPlayer(dmg, prev, RP.ENEMIES.skylord.label); done = true; hitP = g.position.clone(); }
+        if (!done && dmg && co()) avatars.forEach((a) => { if (onMyFloor(a) && !a.netDown && segDist(prev, g.position, a.center) < 0.9) done = true; });
+        if (!done && dmg) { const bh = W.barrierOnSegment(prev, g.position, 0.2, 'enemy'); if (bh) { if (bh.barrier.game) damageBarrier(bh.barrier.game, dmg, g.position.clone(), { element: 'light', colors: [color, '#ffffff'] }); done = true; } }
+        if (!done && (W.collide(g.position, 0.2) || g.position.y <= W.heightAt(g.position.x, g.position.z) + 0.05)) { done = true; hitP = g.position.clone(); }
+        if (done && hitP) {
+          hitP.y = Math.max(hitP.y, W.heightAt(hitP.x, hitP.z) + 0.1);
+          FX.emit(hitP, { count: 22, c1: color, c2: '#ffffff', speed: 5, up: 2, life: 0.4, size: 0.35, drag: 3 });
+          if (W.fieldMark) W.fieldMark(hitP, 1.4, 'burn', 0.7);
+          if (onLand) onLand(hitP);
+        }
+        return done;
+      },
+      end() { scene.remove(g); haloM.dispose(); core.material.dispose(); guardM.dispose(); guard.geometry.dispose(); },
+    });
+  }
+  // 星の雨の 1 か所（地面に赤い輪 → 空の魔法陣から剣が落ちて弾ける）
+  function rainFx(x, z, delay, dmg, color) {
+    const y0 = W.heightAt(x, z);
+    circleFx(new V3(x, y0 + 0.1, z), UP, 4.8, '#ff7a4a', delay + 0.2);
+    circleFx(new V3(x, 16, z), new V3(0, -1, 0), 3.2, color, delay + 0.5);
+    swordFx(new V3(x, 16, z), new V3(x, y0, z), 80, 0, color, Math.max(0, delay - 0.2));
+    let t = 0, fired = false;
+    return skyAdd({
+      upd(dt) {
+        t += dt;
+        if (!fired && t >= delay) {
+          fired = true; const p = new V3(x, y0 + 0.2, z);
+          FX.emit(p, { count: 50, c1: color, c2: '#ffffff', speed: 8, up: 4, life: 0.6, size: 0.45, drag: 2.5 }); FX.ring(new V3(x, y0 + 0.1, z), color, 0.3, 3.2, 0.4); FX.flash(p, color, 4, 10, 0.25);
+          AU.impact('light', 2.5, ap(p)); st.shake = Math.max(st.shake, 0.25 * Math.max(0, 1 - flatDist(p, player.pos) / 25));
+          if (W.fieldMark) { W.fieldMark(p, 2.6, 'burn', 0.9); W.fieldMark(p, 3.4, 'flat', 1); }
+          if (dmg && D.alive && flatDist(p, player.pos) < 2.4 && player.pos.y - y0 < 3) hurtPlayer(dmg, p, RP.ENEMIES.skylord.label);
+        }
+        return fired;
+      },
+      end() {},
+    });
+  }
+  // 退けの陣（中心 x, z・半径 r。w 秒後に弾ける）
+  function repelFx(x, z, r, dmg, w) {
+    const y0 = W.heightAt(x, z);
+    circleFx(new V3(x, y0 + 0.12, z), UP, r * 2, '#ff8a5a', w + 0.25);
+    let t = 0, fired = false;
+    return skyAdd({
+      upd(dt) {
+        t += dt;
+        if (!fired && t >= w) {
+          fired = true; const p = new V3(x, y0 + 0.3, z);
+          FX.ring(new V3(x, y0 + 0.15, z), '#ffd86a', 0.4, r * 1.1, 0.5); FX.emit(p, { count: 90, c1: '#ffd86a', c2: '#ffffff', speed: r * 2.2, up: 3, life: 0.6, size: 0.5, drag: 3, flat: true }); FX.flash(p, '#ffd86a', 5, r * 3, 0.3);
+          AU.impact('force', r, ap(p)); st.shake = Math.max(st.shake, 0.35 * Math.max(0, 1 - flatDist(p, player.pos) / 30));
+          if (W.fieldMark) W.fieldMark(p, r * 1.1, 'flat', 1);
+          if (dmg && D.alive && flatDist(p, player.pos) < r && player.pos.y - y0 < 4) hurtPlayer(dmg, p, RP.ENEMIES.skylord.label);
+        }
+        return fired;
+      },
+      end() {},
+    });
+  }
+  // 天の環（中心から地面をはう光の輪が広がる。輪が通るときに地面にいると当たる＝跳べばよけられる）
+  function novaFx(x, z, dmg, delay) {
+    const y0 = W.heightAt(x, z), SP = 15, RMAX = 52;
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffd86a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 96), mat); ring.rotation.x = -Math.PI / 2; ring.position.set(x, y0 + 0.25, z); scene.add(ring);
+    const wallM = new THREE.MeshBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 96, 1, true), wallM); wall.position.set(x, y0 + 0.45, z); scene.add(wall);
+    circleFx(new V3(x, y0 + 0.12, z), UP, 9, '#ffd86a', delay + 0.3);
+    let t = -delay, R = 0, hit = false, markT = 0;
+    return skyAdd({
+      upd(dt) {
+        t += dt; if (t < 0) return false;
+        const R0 = R; R = t * SP;
+        ring.scale.setScalar(R); wall.scale.set(R, 0.9, R);
+        const a = Math.min(1, t / 0.2) * Math.max(0, 1 - R / RMAX);
+        mat.opacity = a * 0.95; wallM.opacity = a * 0.4;
+        if (t < dt * 1.5) { AU.impact('light', 6, ap(new V3(x, y0 + 1, z))); st.shake = Math.max(st.shake, 0.3); }
+        const d = Math.hypot(player.pos.x - x, player.pos.z - z);
+        if (!hit && dmg && D.alive && d > R0 - 0.4 && d <= R + 0.4 && player.pos.y - W.floorAt(player.pos.x, player.pos.z, player.pos.y) < 0.7) { hit = true; hurtPlayer(dmg, new V3(x, y0 + 0.5, z), RP.ENEMIES.skylord.label); }
+        markT -= dt;
+        if (markT <= 0 && W.fieldMark) { markT = 0.12; for (let k = 0; k < 14; k++) { const an = (k / 14) * Math.PI * 2 + t; W.fieldMark(new V3(x + Math.cos(an) * R, 0, z + Math.sin(an) * R), 2, 'flat', 0.8); } }
+        if (Math.random() < 0.9) { const an = rand(0, Math.PI * 2); FX.emit(new V3(x + Math.cos(an) * R, y0 + 0.4, z + Math.sin(an) * R), { count: 2, c1: '#ffd86a', c2: '#ffffff', speed: 1, up: 2, life: 0.5, size: 0.4, drag: 1 }); }
+        return R >= RMAX;
+      },
+      end() { scene.remove(ring); scene.remove(wall); ring.geometry.dispose(); wall.geometry.dispose(); mat.dispose(); wallM.dispose(); },
+    });
+  }
+  // 技を見せる（受け持ちも、仲間の画面も、ここを通る）。p は受け持ちが決めた位置など
+  function skyRun(t, k, p) {
+    if (!t || !t.alive || !p || typeof p !== 'object') return false;
+    const d = clamp(p.d, 0, 3000);
+    t.castNext = k !== 'repel'; t.windup = Math.max(t.windup, t.E.boss ? 0.7 : 0.4);
+    if (k === 'swords' && Array.isArray(p.c) && Array.isArray(p.a)) {
+      p.c.slice(0, 12).forEach((c, i) => {
+        const cp = vec(c), tp = vec(p.a[i]) || vec(p.a[0]); if (!cp || !tp) return;
+        const col = SKY_COL[i % 2];
+        circleFx(cp, tp.clone().sub(cp).normalize(), 2.4, col, 1.0 + i * 0.12 + 0.5);
+        swordFx(cp, tp, 32, d, col, 0.85 + i * 0.12);
+      });
+      AU.cast('arcane'); return true;
+    }
+    if (k === 'rain' && Array.isArray(p.s)) {
+      p.s.slice(0, 18).forEach((s, i) => { if (!Array.isArray(s)) return; rainFx(clamp(s[0], -60, 60), clamp(s[1], -60, 60), 1.35 + i * 0.06, d, SKY_COL[i % 2]); });
+      AU.cast('light'); return true;
+    }
+    if (k === 'repel') { repelFx(clamp(p.x, -60, 60), clamp(p.z, -60, 60), clamp(p.r, 2, 12), d, 0.9); return true; }
+    if (k === 'nova') { novaFx(clamp(p.x, -60, 60), clamp(p.z, -60, 60), d, 1.0); return true; }
+    return false;
+  }
+  // 段階（HP の割合で決める。上がるだけ）
+  function skyPhase(t) {
+    const r = t.hp / t.maxHp, want = r < 0.33 ? 3 : r < 0.66 ? 2 : 1;
+    if (want <= (t.skPh || 1)) return;
+    t.skPh = want; t.armsN = want === 2 ? 4 : 6; t.skInv = 2.6;
+    const c = t.center.clone();
+    FX.flash(c, '#ffd86a', 8, 40, 0.5); FX.ring(new V3(t.pos.x, W.heightAt(t.pos.x, t.pos.z) + 0.2, t.pos.z), '#ffd86a', 1, 16, 0.8);
+    FX.emit(c, { count: 160, c1: '#ffd86a', c2: '#7ad8ff', speed: 12, up: 3, life: 1, size: 0.55, drag: 2 });
+    circleFx(new V3(t.pos.x, W.heightAt(t.pos.x, t.pos.z) + 0.15, t.pos.z), UP, 18, '#ffd86a', 2.6);
+    AU.secret(); st.shake = Math.max(st.shake, 0.6);
+    if (W.fieldMark) W.fieldMark(t.pos, 12, 'flat', 1);
+    if (D.alive && flatDist(t.pos, player.pos) < 9) hurtPlayer(Math.round(t.dmg * 0.6), c, t.E.label); // 衝撃波（近くにいると少し痛い）
+    if (want === 3 && W.fieldDomain) W.fieldDomain(1);
+    if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle(want === 2 ? '第二段階' : '最終段階', want === 2 ? '光の腕が目覚める' : '天の領域が開かれる', true);
+  }
+  // 受け持ちの画面で動かす（動き・向き・技の選び方）
+  function skylordStep(t, dt, ppl, slow) {
+    const E = t.E, S = t.sk || (t.sk = { intro: 0, cd: 2, strafe: 1, flipT: 5 });
+    let speed = 0;
+    t.windup = Math.max(0, t.windup - dt);
+    const baseY = E.flyY + (t.skPh === 3 ? 1.2 : 0) + Math.sin(st.time * 1.1 + t.phase) * 0.35;
+    if (S.intro > 0) { // 登場: 空から降りてくる
+      S.intro -= dt; t.pos.y += (baseY - t.pos.y) * Math.min(1, dt * 1.4);
+      enemyLook(t, dt, 0); return false;
+    }
+    const fr = enemyFoe(t, ppl);
+    if (fr && ppl.length) {
+      const foe = fr.foe, goal = foe.center;
+      t.bar.visible = true;
+      // 相手との間を 12〜16m に保ちながら、まわりを回る（ときどき向きを変える）
+      S.flipT -= dt; if (S.flipT <= 0) { S.flipT = 4 + Math.random() * 3; S.strafe = -S.strafe; }
+      const to = new V3(goal.x - t.pos.x, 0, goal.z - t.pos.z), L = to.length() || 1; to.multiplyScalar(1 / L);
+      const want = L > 16 ? 1 : L < 11 ? -1 : 0, side = new V3(-to.z, 0, to.x).multiplyScalar(S.strafe * 0.7);
+      const mv = to.clone().multiplyScalar(want).add(side); const ml = mv.length();
+      if (ml > 0.01 && t.skInv <= 0.5) { const v = E.speed * slow * (t.skPh === 3 ? 1.25 : 1); t.pos.addScaledVector(mv.multiplyScalar(1 / ml), v * dt); speed = v; }
+      const rr = Math.hypot(t.pos.x, t.pos.z), lim = (W.FIELD_R || 46) - 5; if (rr > lim) { t.pos.x *= lim / rr; t.pos.z *= lim / rr; }
+      W.pushOut(t.pos, t.r * 0.8);
+      let dy = Math.atan2(to.x, to.z) - t.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); t.yaw += Math.sign(dy) * Math.min(Math.abs(dy), dt * 3);
+      // 技
+      S.cd -= dt * slow * (t.skPh === 3 ? 1.45 : t.skPh === 2 ? 1.2 : 1);
+      if (S.cd <= 0 && t.windup <= 0 && t.skInv <= 0) {
+        const near = ppl.some((q) => flatDist(q.center, t.pos) < 7);
+        const pool = [['swords', 4], ['orbs', 3]];
+        if (near) pool.push(['repel', 6]);
+        if (t.skPh >= 2) pool.push(['rain', 4]);
+        if (t.skPh >= 3) pool.push(['nova', 3], ['swords', 2]);
+        let sum = pool.reduce((a, q) => a + q[1], 0), x = Math.random() * sum, k = pool[0][0];
+        for (const q of pool) { x -= q[1]; if (x <= 0) { k = q[0]; break; } }
+        if (k === S.last && k !== 'swords' && Math.random() < 0.6) k = 'swords'; // 同じ技ばかり続けない
+        S.last = k;
+        const dmg = t.dmg, P = { d: 0 };
+        if (k === 'orbs') { enemyAttack(t, foe, true); S.cd = 2.0; }
+        else {
+          if (k === 'swords') {
+            const n = t.skPh === 1 ? 4 : t.skPh === 2 ? 6 : 8, c = [], a = [], ppl2 = ppl.filter((q) => q.player);
+            for (let i = 0; i < n; i++) {
+              const ang = t.yaw + Math.PI + (i - (n - 1) / 2) * (2.2 / n), back = new V3(Math.sin(ang), 0, Math.cos(ang));
+              c.push(arr(new V3(t.pos.x + back.x * 3.2, t.pos.y + 3.6 + Math.abs(i - (n - 1) / 2) * 0.6 + (i % 2) * 0.8, t.pos.z + back.z * 3.2)));
+              const q = ppl2.length ? ppl2[i % ppl2.length] : foe, qc = q.center;
+              a.push(arr(new V3(qc.x + rand(-1.2, 1.2), qc.y - 0.2, qc.z + rand(-1.2, 1.2))));
+            }
+            Object.assign(P, { c, a, d: Math.round(dmg * 0.75) }); S.cd = 3.2;
+          } else if (k === 'rain') {
+            const s = []; ppl.filter((q) => q.player).forEach((q) => { s.push([+(q.center.x).toFixed(2), +(q.center.z).toFixed(2)]); for (let i = 0; i < (t.skPh === 3 ? 4 : 3); i++) { const an = rand(0, Math.PI * 2), r = rand(2.5, 7); s.push([+(q.center.x + Math.cos(an) * r).toFixed(2), +(q.center.z + Math.sin(an) * r).toFixed(2)]); } });
+            Object.assign(P, { s: s.slice(0, 18), d: Math.round(dmg * 1.1) }); S.cd = 3.6;
+          } else if (k === 'repel') { Object.assign(P, { x: +t.pos.x.toFixed(2), z: +t.pos.z.toFixed(2), r: 8, d: Math.round(dmg * 1.0) }); S.cd = 2.4; }
+          else if (k === 'nova') { Object.assign(P, { x: +t.pos.x.toFixed(2), z: +t.pos.z.toFixed(2), d: Math.round(dmg * 1.2) }); S.cd = 4.2; }
+          skyRun(t, k, P);
+          coSend({ t: 'bsk', i: t.id, k, p: P });
+        }
+      }
+    }
+    t.pos.y += (baseY - t.pos.y) * Math.min(1, dt * 2);
+    if (t.dispV.lengthSq() > 1e-3) t.dispV.multiplyScalar(Math.exp(-6 * dt));
+    enemyLook(t, dt, speed);
+    return false;
+  }
+  // 倒したとき: 画面が割れる演出と、討伐の字幕。空は少しして昼に戻る
+  function skyVictory(t) {
+    D.fieldWon = true;
+    clearSky();
+    const c = t.center.clone();
+    FX.flash(c, '#ffffff', 12, 60, 0.6); FX.emit(c, { count: 260, c1: '#ffd86a', c2: '#7ad8ff', speed: 16, up: 4, life: 1.4, size: 0.6, drag: 1.5 });
+    st.shatterReq = true; st.shake = Math.max(st.shake, 0.9);
+    AU.secret();
+    after(1.4, () => { if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('討伐', '天の魔導王を討ち取った'); });
+    after(3.2, () => { if (W.fieldDomain) W.fieldDomain(0); if (W.fieldMark) W.fieldMark(new V3(0, 0, 0), 14, 'heal', 1); if (MG.UI && MG.UI.toast) MG.UI.toast('空が晴れた。南の帰還の門から村へ帰れます', 4200); });
+  }
+  // ======================================================================
   //  第43版: 守護者の部屋の結界と、入ったら背後で閉まる扉
   //  - 守護者が生きている間、部屋の入口に結界がある。外と中の間では、魔法も攻撃も届かない（人は通れる）。守護者は部屋から出ない
   //  - 立っている全員（ひとりなら自分）が部屋に入ると、背後で扉が閉まって鍵がかかる。守護者を倒すと開く
@@ -5024,6 +5348,7 @@
     if (D.invul > 0) D.invul -= dt;
     updateChests(dt);
     updateEbolts(dt);
+    updateSky(dt);
     updateRevive(dt);
     // 第43版: 隠し部屋に入ったら、地図に出す（それまでは、部屋も通路も地図に出ない）
     if (D.data && D.data.hidden && !D.hiddenSeen) {
@@ -5298,7 +5623,7 @@
   // ======================================================================
   const REVIVE_SEC = 4, REVIVE_R = 2.4, REVIVE_HP = 0.4, GATHER_R = 2.8;
   const PID = /^p[0-3]$/;
-  function onMyFloor(a) { return co() && a.netStage === 'dungeon' && a.netFloor === D.floor && CO.ids.includes(a.pid); }
+  function onMyFloor(a) { return co() && a.netStage === W.stage && a.netFloor === D.floor && CO.ids.includes(a.pid); }
   function mateShown(a) { return D.on ? onMyFloor(a) : W.stage === 'town' && a.netStage === 'town'; } // 練習場は各自
   function updateMates(dt) {
     avatars.forEach((a) => {
@@ -5359,7 +5684,7 @@
   G.partyStart = function (o) {
     if (!CO.on || D.on || M.on) return false;
     CO.ids = o.ids.slice(); CO.n = o.ids.length; CO.sim = o.sim; CO.seq = 0;
-    return startRun({ seed: o.seed });
+    return startRun({ seed: o.seed }, o.dest === 'field' ? { field: true, lv: o.lv } : null);
   };
   G.partyFloor = function (o) {
     if (!co() || !D.alive || D.lost) return false;
@@ -5488,6 +5813,11 @@
         if (m.k && t.alive) damage(t, t.hp, null, false, from);
         return true;
       }
+      case 'bsk': { // 第52版: 魔導王の技（受け持ちが決めた位置で、こちらでも同じ技を出す）
+        const t = bySim && en();
+        if (!t || !t.E.field || SKY.fx.length > 200) return false;
+        return skyRun(t, String(m.k || ''), m.p);
+      }
       case 'snap': {
         if (!bySim || !Array.isArray(m.e) || !(+m.q > CO.lastSeq)) return false;
         CO.lastSeq = +m.q;
@@ -5588,6 +5918,15 @@
     killEnemies(kind) { targets.filter((t) => t.isEnemy && t.alive && (!kind || t.kind === kind)).forEach((t) => { t.hp = 0; killTarget(t); }); },
     spawnEnemy(kind, x, z, f) { const t = spawnEnemy(kind, new V3(x, 0, z), f || 1, RP.scale(f || 1)); t.spawnT = 1; return t.id; },
     hurt: (d) => hurtPlayer(d, null, 'テスト'),
+    // 第52版: 草原のボス戦の確認用
+    enterField: (lv) => (CO.on ? false : startRun(null, { field: true, lv: lv || P.prog.level })),
+    field: () => { const t = targets.find((q) => q.isEnemy && q.kind === 'skylord'); return { on: D.on && !!D.field, stage: W.stage, won: !!D.fieldWon, lost: !!D.lost, skyFx: SKY.fx.length, info: W.fieldInfo ? W.fieldInfo() : null,
+      boss: t ? { alive: t.alive, hp: Math.round(t.hp), maxHp: t.maxHp, ph: t.skPh || 1, arms: t.armsN || 2, inv: Math.max(0, +(t.skInv || 0).toFixed(2)), intro: t.sk ? +t.sk.intro.toFixed(2) : 0, y: +t.pos.y.toFixed(2), x: +t.pos.x.toFixed(2), z: +t.pos.z.toFixed(2), glb: !!(t.parts && t.parts.glb) } : null }; },
+    skyCast(k) { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t) return false; t.skInv = 0; if (t.sk) { t.sk.intro = 0; t.sk.cd = 0; } const pc = new V3(player.pos.x, player.pos.y + 1, player.pos.z), P2 = { d: 1 };
+      if (k === 'swords') { P2.c = [arr(t.center.clone().add(new V3(-2, 3, 0))), arr(t.center.clone().add(new V3(2, 3, 0)))]; P2.a = [arr(pc), arr(pc)]; } else if (k === 'rain') P2.s = [[player.pos.x, player.pos.z], [player.pos.x + 4, player.pos.z]]; else { P2.x = t.pos.x; P2.z = t.pos.z; P2.r = 8; }
+      return skyRun(t, k, P2); },
+    grass: (x, y, z, r, el) => grassReact(new V3(x, y, z), r, el),
+    bossHp(r) { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t) return false; t.skInv = 0; t.hp = Math.max(1, Math.round(t.maxHp * r)); drawBar(t); return true; },
     scene: () => scene, // 動作確認用（第30版）
     // 動作確認用（第30版）: 敵の見た目だけを並べる。list = [[種類, x, z, 向き, 大きさ], ...]。空で呼ぶと片づける
     showMonsters(list) {

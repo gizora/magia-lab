@@ -99,6 +99,8 @@
     frostbeast: { label: '氷晶の霊獣',   hp: 480, dmg: 24, speed: 5.4, range: 3.0, atkCd: 1.3, xp: 140, gold: 160, r: 1.4, cy: 1.9, hidden: true, rangedEvery: 3, farShot: 18, spread: 5, bolt: ['#8ae0ff', '#ffffff'], boltY: 0.6, boltEl: 'ice', barY: 4.6 },
     arachne:    { label: '蜘蛛の魔女',   hp: 380, dmg: 22, speed: 4.6, range: 14, atkCd: 1.7, xp: 130, gold: 160, r: 1.2, cy: 1.4, hidden: true, ranged: true, spread: 3, bolt: ['#e8e8f0', '#9a5ad8'], boltY: 1.2, boltEl: 'void', barY: 3.8 },
     starseer:   { label: '星杭の巫神',   hp: 400, dmg: 24, speed: 3.0, range: 16, atkCd: 1.9, xp: 150, gold: 180, r: 1.1, cy: 2.6, hidden: true, fly: true, flyY: 0.3, ranged: true, spread: 5, bolt: ['#ffd24a', '#9a5aff'], boltY: 0.4, boltEl: 'arcane', barY: 5.6 },
+    // 第52版: 草原のボス（村の草原の門から挑む）。field: 草原だけ。攻撃は game.js の「天の魔導王」で決める（段階で腕と技が増える）
+    skylord:    { label: '天の魔導王', hp: 1500, dmg: 22, speed: 3.4, range: 26, atkCd: 2.0, xp: 0, gold: 0, r: 1.7, cy: 3.6, boss: true, field: true, fly: true, flyY: 0.8, ranged: true, spread: 3, bolt: ['#ffd86a', '#7ad8ff'], boltY: 0.6, boltEl: 'light', barY: 7.6 },
     iceking:    { label: '氷の王',       hp: 600, dmg: 30, speed: 2.8, range: 3.6, atkCd: 2.1, xp: 400, gold: 320, r: 1.3,  cy: 1.9, boss: true, spread: 3, bolt: ['#8ae0ff', '#ffffff'], boltY: 1.0, boltEl: 'ice', barY: 5.8 },
   };
   // 第43版: モンスターの弱点（ダメージ 1.5 倍）と耐性（0.5 倍）。属性は words.js の MG.ELEMENTS のキー
@@ -125,6 +127,7 @@
     frostbeast: { weak: ['fire', 'plasma'],    resist: ['ice', 'crystal'] },
     arachne:    { weak: ['fire', 'light'],     resist: ['acid', 'void'] },
     starseer:   { weak: ['void', 'sound'],     resist: ['arcane', 'light'] },
+    skylord:    { weak: ['void', 'lightning'], resist: ['light', 'arcane'] }, // 第52版: 天の光をまとうので、光と魔素は効きにくい
   };
   R.HIDDEN_MONSTERS = ['abyssdrake', 'frostbeast', 'arachne', 'starseer']; // 第44版
   R.affinity = (kind, el) => { const a = R.AFFINITY[kind]; if (!a || !el) return 1; return a.weak.includes(el) ? R.WEAK_MULT : a.resist.includes(el) ? R.RESIST_MULT : 1; };
@@ -425,6 +428,12 @@
     return { doors: boss ? stairs.doors || [] : [], area: R.areaOf(floor).id, floor, seed, N: NN, tiles: outTiles, rooms, start: start.id, stairs: stairs.id, portal: portal ? portal.id : stairs.id, chests, spawns, boss, center, hidden };
   };
   // タイル → 世界の座標（タイルの中心）
+  // 第52版: 草原のボス戦。迷路はなく、天の魔導王が 1 体だけ。強さは挑む人のレベル（パーティーなら平均）で決める。報酬はない
+  R.FIELD_FLOOR = 0;
+  R.fieldScale = (lv) => { const L = Math.max(1, Math.min(R.MAX_LV, Math.round(+lv) || 1)); return { hp: 0.55 + 0.075 * L, dmg: 0.7 + 0.045 * L, xp: 0, gold: 0 }; };
+  R.makeField = function (seed, lv) {
+    return { field: true, boss: true, N: 1, tiles: new Uint8Array(1), rooms: [], spawns: [{ type: 'skylord', t: null, x: 0, z: -14 }], chests: [], seed: seed || 0, lv: Math.max(1, Math.round(+lv) || 1), area: 0 };
+  };
   R.tileToWorld = (x, z) => [(x + 0.5) * R.TILE - (R.GRID * R.TILE) / 2, (z + 0.5) * R.TILE - (R.GRID * R.TILE) / 2];
   R.worldToTile = (x, z) => [Math.floor((x + (R.GRID * R.TILE) / 2) / R.TILE), Math.floor((z + (R.GRID * R.TILE) / 2) / R.TILE)];
 })();

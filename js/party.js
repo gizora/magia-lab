@@ -22,6 +22,7 @@
     seen: new Map(),  // ID → 最後に届いた様子
     down: new Set(),  // 部屋主だけが使う: 倒れている人
     claimed: new Set(), // 部屋主だけが使う: 開いた宝箱
+    dest: 'dungeon',  // 第52版: 行き先（'dungeon' か 'field'＝草原のボス戦）。リーダーが決める
     gatherT: 0, roomCode: '', roomBusy: false, joining: false, invite: '', answer: '', leaveArm: false,
   });
   const isHost = () => N.kind === 'party' && N.role === 'host';
@@ -89,7 +90,7 @@
   }
   function sendList() {
     if (!isHost()) return;
-    N.send({ t: 'pl', run: PT.run, l: [...PT.list].map(([id, m]) => ({ id, p: { lv: m.lv, w: m.wand, r: m.ready ? 1 : 0, b: m.busy ? 1 : 0 } })) });
+    N.send({ t: 'pl', run: PT.run, dest: PT.dest, l: [...PT.list].map(([id, m]) => ({ id, p: { lv: m.lv, w: m.wand, r: m.ready ? 1 : 0, b: m.busy ? 1 : 0 } })) });
   }
   // 部屋から出たあとの片付け（how: ダンジョンにいたときの終わり方）
   function closeParty(how) {
@@ -158,14 +159,15 @@
   //  部屋主が決めること
   // ======================================================================
   function canDepart() {
-    return isHost() && !PT.run && PT.list.size >= 2 && [...PT.list.values()].every((m) => m.ready && !m.busy);
+    return isHost() && !PT.run && PT.list.size >= (PT.dest === 'field' ? 1 : 2) && [...PT.list.values()].every((m) => m.ready && !m.busy); // 第52版: 草原はひとりでも行ける
   }
   function depart() {
     if (!canDepart()) return false;
     const ids = [...PT.list.keys()].sort();
     PT.down.clear(); PT.claimed.clear(); PT.gatherT = 0;
     N.locked = true;
-    toAll({ t: 'go', seed: newSeed(), floor: 1, ids, sim: ids[0] });
+    const lv = Math.round(ids.reduce((a, id) => a + (+(PT.list.get(id) || {}).lv || 1), 0) / ids.length); // 草原のボスの強さは、みんなのレベルの平均
+    toAll({ t: 'go', seed: newSeed(), floor: 1, ids, sim: ids[0], dest: PT.dest, lv });
     return true;
   }
   function endRun(kind) {
@@ -241,10 +243,10 @@
       if (R.ids.includes(N.myId)) {
         if (!$('title').hidden) $('btn-start').click();
         if (UI.isOpen()) UI.close(false);
-        if (G.partyStart(Object.assign({ seed: Math.round(num(m.seed, 0, 1e9)) }, R))) {
+        if (G.partyStart(Object.assign({ seed: Math.round(num(m.seed, 0, 1e9)), dest: m.dest === 'field' ? 'field' : 'dungeon', lv: Math.round(num(m.lv, 1, 99)) }, R))) {
           AU.start();
           if (!G.isTouch()) G.lockPointer();
-          UI.toast('パーティーで出発！ パーティー中は、メニューを開いても時間は止まりません', 4000);
+          UI.toast(m.dest === 'field' ? 'パーティーで草原へ！ パーティー中は、メニューを開いても時間は止まりません' : 'パーティーで出発！ パーティー中は、メニューを開いても時間は止まりません', 4000);
         } else toHost({ t: 'out' });
       }
     } else if (m.t === 'fl') {
@@ -274,6 +276,7 @@
     } else if (m.t === 'pl') {
       if (Array.isArray(m.l)) m.l.slice(0, 4).forEach((x) => { if (x && PT.list.has(x.id) && x.id !== N.myId) setProfile(x.id, x.p); });
       PT.run = m.run && typeof m.run === 'object' ? runInfo(m.run, m.run.floor) : null;
+      PT.dest = m.dest === 'field' ? 'field' : 'dungeon';
     }
     render();
   }
@@ -344,7 +347,8 @@
     life: (alive) => toHost({ t: 'life', a: alive ? 1 : 0 }),
     claim: (fl, i) => toHost({ t: 'claim', fl, i }),
     left: () => { if (N.role && mine()) toHost({ t: 'out' }); },
-    entrance: () => {
+    entrance: (dest) => {
+      if (isHost() && !PT.run && (dest === 'field' || dest === 'dungeon') && PT.dest !== dest) { PT.dest = dest; sendList(); } // 第52版: リーダーが触れた門が行き先になる
       if (PT.run) UI.toast('仲間の探索が終わると、次の出発ができます', 3000);
       else openParty();
     },
@@ -385,7 +389,10 @@
     $('pt-ready').setAttribute('aria-pressed', String(!!(me && me.ready)));
     $('pt-depart').hidden = !isHost();
     $('pt-depart').disabled = !canDepart();
-    $('pt-depart').textContent = PT.run ? '仲間が探索中' : PT.list.size < 2 ? '出発（仲間を待っています）' : canDepart() ? `出発（${PT.list.size}人）` : '出発（全員の準備待ち）';
+    const field = PT.dest === 'field', go = field ? '草原へ出発' : '出発';
+    $('pt-depart').textContent = PT.run ? '仲間が探索中' : PT.list.size < (field ? 1 : 2) ? `${go}（仲間を待っています）` : canDepart() ? `${go}（${PT.list.size}人）` : `${go}（全員の準備待ち）`;
+    document.querySelectorAll('#pt-dest [data-dest]').forEach((b) => { b.setAttribute('aria-pressed', String(b.dataset.dest === PT.dest)); b.disabled = !isHost() || !!PT.run; });
+    $('pt-dest-note').textContent = field ? '草原で天の魔導王とだけ戦う（ひとりでも行ける・報酬なし・倒れても何も失わない）' : 'ダンジョンの地下 1 階から探索する（2 人から）';
     $('pt-wait').hidden = isHost();
     $('pt-wait').textContent = PT.run ? '仲間が探索中です。戻るのを待っています。' : '全員が準備完了になると、リーダーが出発できます。';
     $('pt-host-note').hidden = !(isHost() && PT.run);
@@ -420,6 +427,7 @@
   click('pt-copy', (b) => copy(`マギア・ラボで一緒に冒険しよう！ 合言葉: ${PT.roomCode}（「友達とパーティー」→「入る」で入力）`, b));
   click('pt-ready', toggleReady);
   click('pt-depart', depart);
+  document.querySelectorAll('#pt-dest [data-dest]').forEach((b) => b.addEventListener('click', () => { if (!isHost() || PT.run) return; AU.click(); PT.dest = b.dataset.dest === 'field' ? 'field' : 'dungeon'; sendList(); render(); }));
   click('pt-leave', () => {
     if (!PT.leaveArm) { PT.leaveArm = true; render(); setTimeout(() => { PT.leaveArm = false; render(); }, 3000); return; }
     PT.leaveArm = false; leaveRoom();

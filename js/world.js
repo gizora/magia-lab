@@ -45,10 +45,12 @@
     LC(a.hor, b.hor, skyMat.uniforms.uHor.value);
     skyMat.uniforms.uSun.value = W.skyTextured ? 0 : 1 - k;
     if (W.skyTextured) { skyMat.uniforms.uK.value = k; skyMat.uniforms.uTexB.value = W.stage === 'arena' ? skyTex.aurora : skyTex.night; }
+    const fieldK = W.stage === 'field';
     LC(a.fog, b.fog, scene.fog.color);
     scene.fog.density = L(a.fogD, b.fogD);
     if (W.skyTextured && W.stage === 'arena' && PRESET.auroraFog) scene.fog.color.lerp(PRESET.auroraFog, k);
     if (W.stage === 'dungeon') { { const fc = W.dun && W.dun.data && W.dun.data.iceField ? [0.04, 0.08, 0.15] : W.dunTheme().fog; scene.fog.color.setRGB(fc[0], fc[1], fc[2]); } scene.fog.density = W.dun && W.dun.data && W.dun.data.iceField ? 0.02 : W.dun && W.dun.data && W.dun.data.boss ? 0.045 : 0.07; } // 第32版: 薄暗く（第33版: 守護者の階は、広い部屋の奥まで見えるよう少し薄く）
+    if (fieldK) { scene.fog.density = 0.0042 + k * 0.004; scene.fog.color.lerp(new THREE.Color(0x2a1a4a), k * 0.5); } // 第52版: 草原は遠くの丘まで見える
     LC(a.hemiSky, b.hemiSky, hemi.color); LC(a.hemiGround, b.hemiGround, hemi.groundColor); hemi.intensity = L(a.hemiI, b.hemiI) * (W.stage === 'dungeon' ? 0.16 : 1);
     if (W.stage === 'dungeon') { hemi.color.setRGB(0.75, 0.62, 0.5); hemi.groundColor.setRGB(0.15, 0.1, 0.08); }
     if (sky) sky.visible = W.stage !== 'dungeon';
@@ -62,6 +64,7 @@
     LC(a.mt, b.mt, mtMat.color);
     LC(a.ground, b.ground, groundMat.color);
     if (W.stage === 'dungeon') { const th = W.dunTheme(); groundMat.color.setRGB(th.floor[0], th.floor[1], th.floor[2]); } // ダンジョンの床は、昼と夜で色を変えない（敷石。第36版: 地域の色）
+    if (fieldK) groundMat.color.setRGB(1 - k * 0.45, 1 - k * 0.35, 1 - k * 0.1); // 草の色そのまま（第3段階は月明かりの青）
     outerMat.color.copy(groundMat.color);
     renderer.toneMappingExposure = L(a.exposure, b.exposure);
     const lampK = L(a.lamp, b.lamp);
@@ -690,7 +693,7 @@
   const ARENA_R = 40;          // 闘技場の壁の内側の半径
   W.ARENA_R = ARENA_R;
   W.stage = 'practice';
-  W.bound = () => (W.stage === 'arena' ? ARENA_R - 1.2 : W.stage === 'dungeon' ? 200 : ARENA); // 動ける範囲（半径。ダンジョンは壁で囲まれている）
+  W.bound = () => (W.stage === 'arena' ? ARENA_R - 1.2 : W.stage === 'dungeon' ? 200 : W.stage === 'field' ? FIELD_R : ARENA); // 動ける範囲（半径。ダンジョンは壁で囲まれている）
   const stash = {};            // しまってあるステージの、壊せる地形・柱・壁
   const decor = {};            // ステージごとの飾り
   const groundTex = {};        // ステージごとの地面の模様
@@ -724,7 +727,7 @@
   //  固い壁（第26版）: 村の建物とダンジョンの壁。壊れず、プレイヤー・弾・光線・ねらいを止める。
   //  向きのそろった箱 { x, z, hx, hz, y0, y1, solid: true }。ステージごとに一覧を持つ
   // ======================================================================
-  const stageSolids = { town: [], dungeon: [] };
+  const stageSolids = { town: [], dungeon: [], field: [] };
   let solids = [];
   W.solidList = () => solids;
   function addSolid(list, x, z, hx, hz, y1, y0) {
@@ -762,6 +765,8 @@
       // 第33版: ダンジョンと練習場は、門のポータルに触れると入る（touch: 体がこの範囲に入ったら移動する）
       { id: 'dungeon', label: 'ダンジョン', x: -24, z: -4, r: 4.5, hint: 'ダンジョンに挑む', touch: { x: -35.6, z: -4, hx: 1.1, hz: 2.2 } },
       { id: 'practice', label: '練習場', x: 0, z: 30, r: 4.5, hint: '練習場へ行く', touch: { x: 0, z: 37, hx: 2.4, hz: 0.7 } },
+      // 第52版: 草原の門（北東）。触れると、ひとりなら草原へ、パーティーなら編成の画面を開く
+      { id: 'field', label: '草原の門', x: 29.5, z: -36, r: 4.5, hint: '草原で天の魔導王に挑む', touch: { x: 33.8, z: -36, hx: 1.1, hz: 2.2 } },
     ],
     practice: [{ id: 'town', label: '村', x: 0, z: 46, r: 4.5, hint: '村へ戻る', touch: { x: 0, z: 49.5, hx: 2.6, hz: 0.8 } }],
   };
@@ -1080,6 +1085,19 @@
     addSolid(S, -38, -4, 1.2, 2.4, 6);
     [[-34, -7.3], [-34, -0.7]].forEach(([x, z]) => { cyl(0.08, 0.1, 2.2, woodD, x, 1.1, z, 6); const t = FX.glowSprite('#ff9a3a', 1.8); t.position.set(x, 2.35, z); g.add(t); townAnim.push({ torch: t, ph: rand(0, 6) }); });
     place(makeSignboard('ダンジョン', Object.assign({ sub: '危険！ 腕に自信のある者のみ', w: 2.8, h: 1.1, posts: 1.1 }, WOOD_SIGN)), -27.5, 0, 1.6, Math.PI / 2 - 0.4);
+    // ---- 第52版: 草原の門（北東）: 苔むした石の門と、金と緑の渦。まわりに花 ----
+    {
+      const gx = 34, gz = -36, mossS = M({ color: 0x9a9888, roughness: 0.95, flatShading: true }), moss = M({ color: 0x5a7a34, roughness: 1, flatShading: true });
+      [-1, 1].forEach((sd) => { box(1.0, 5.2, 1.0, mossS, gx, 2.6, gz + sd * 2.9); box(1.05, 0.5, 1.05, moss, gx, 5.0, gz + sd * 2.9); addSolid(S, gx, gz + sd * 2.9, 0.55, 0.55, 5.2); });
+      box(1.2, 0.8, 7.0, mossS, gx, 5.6, gz); box(1.25, 0.25, 7.1, moss, gx, 6.05, gz);
+      const fp = new THREE.Mesh(new THREE.CircleGeometry(2.4, 32), new THREE.MeshBasicMaterial({ map: FX.circleTex, color: 0xb8ff7a, transparent: true, opacity: 0.65, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      fp.rotation.y = Math.PI / 2; fp.position.set(gx + 0.1, 2.6, gz); g.add(fp); townAnim.push({ m: fp, spin: -0.6 });
+      const fg = FX.glowSprite('#d8ff8a', 5.5); fg.position.set(gx + 0.2, 2.6, gz); g.add(fg);
+      addSolid(S, gx + 2, gz, 0.8, 2.4, 6);
+      const petal = ['#4a6cff', '#ff4a5a', '#ffffff', '#ffe066', '#ff7ab0'];
+      for (let i = 0; i < 26; i++) { const a = rand(0, Math.PI * 2), r = rand(3.6, 6.5), fx = gx - 1 + Math.cos(a) * r * 0.6, fz = gz + Math.sin(a) * r; const fl = new THREE.Mesh(new THREE.SphereGeometry(0.12, 6, 4), M({ color: petal[i % petal.length], roughness: 0.8 })); fl.position.set(fx, 0.25, fz); g.add(fl); }
+      place(makeSignboard('草原', Object.assign({ sub: '天の魔導王が待つ（ボス戦）', w: 2.8, h: 1.1, posts: 1.1 }, WOOD_SIGN)), 29, 0, -31.2, -Math.PI / 2 - 0.5);
+    }
     // ---- 練習場の門（南）: 木の門と、左右に続く柵 ----
     const pz = 37;
     [-1, 1].forEach((sd) => { box(0.5, 4.8, 0.5, wood, sd * 2.8, 2.4, pz); addSolid(S, sd * 2.8, pz, 0.3, 0.3, 4.8); });
@@ -1141,7 +1159,7 @@
     // ---- 広場の案内板（矢印） ----
     const post = new THREE.Group(); place(post, 6.5, 0, -10.5, 0);
     const pp = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 4, 8), woodD); pp.position.y = 2; post.add(pp);
-    [['↑ 神殿', 3.5, Math.PI], ['杖の店 →', 3.0, -Math.PI / 2], ['← ダンジョン', 2.5, Math.PI / 2], ['↓ 練習場', 2.0, 0]].forEach(([t, y, ry]) => {
+    [['↑ 神殿', 3.5, Math.PI], ['杖の店 →', 3.0, -Math.PI / 2], ['← ダンジョン', 2.5, Math.PI / 2], ['↓ 練習場', 2.0, 0], ['草原 ↗', 1.5, -Math.PI / 2]].forEach(([t, y, ry]) => {
       const sb2 = makeSignboard(t, Object.assign({ w: 1.9, h: 0.45, glow: 0.3 }, WOOD_SIGN)); sb2.children[0].position.y = 0;
       sb2.position.set(0, y, 0); sb2.rotation.y = ry; post.add(sb2);
     });
@@ -1818,18 +1836,302 @@
     W.dun.stairsParts.forEach((o) => { o.visible = !!v; });
   };
 
-  // ステージを切り替える（'practice' / 'arena' / 'town' / 'dungeon'）。地形は元どおりにする
-  const STAGES = ['practice', 'arena', 'town', 'dungeon'];
+  // ======================================================================
+  //  第52版: 草原（天の魔導王と戦う場所）
+  //  - 半径 46m の原っぱ。風に揺れる草と花（同じ形をまとめて描く InstancedMesh。揺れは頂点の計算でする）
+  //  - 魔法で草が反応する: 火で焦げる・氷で凍る・風や衝撃でなびく。跡は少しずつ元に戻る（W.fieldMark）
+  //  - まわりは丘と森。第3段階で「天の領域」に変わる（空が星空になり、浮かぶ遺跡がせり上がり、地面に金の魔法陣。W.fieldDomain）
+  // ======================================================================
+  const FIELD_R = 46; W.FIELD_R = FIELD_R;
+  const FLD = { g: null, uni: null, mark: null, markTex: null, decayT: 0, upT: 0, dirty: false, ruins: [], circle: null, circleMat: null, domain: 0, domainTo: 0, portal: null, grassN: 0, flowerN: 0, motesT: 0 };
+  W.fieldInfo = () => ({ grass: FLD.grassN, flowers: FLD.flowerN, domain: Math.round(FLD.domain * 100) / 100, ruins: FLD.ruins.length, built: !!FLD.g });
+  const MARK_N = 128; // 草の反応の表: 128×128 マス（1 マス 1m）。原点のまわり 128m 四方
+  // まわりの丘の高さ（原っぱの中は 0）
+  function hillH(x, z) {
+    const r = Math.hypot(x, z), a = Math.atan2(z, x);
+    if (r < 49) return 0;
+    const k = Math.min(1, (r - 49) / 26), s = k * k * (3 - 2 * k);
+    const n = 0.55 + 0.25 * Math.sin(a * 3 + 1.3) + 0.15 * Math.sin(a * 7 + 0.4) + 0.08 * Math.sin(a * 13 + r * 0.05);
+    return s * (4 + 9 * n) + Math.max(0, r - 85) * 0.18;
+  }
+  W.fieldHill = hillH;
+  // 草と花の材質: 風で揺れ、反応の表（赤 = 焦げ、緑 = 凍り、青 = なびき、透明度 = なびく向き）で色と形が変わる
+  function swayMaterial(H, far) {
+    const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = FLD.uni.uTime; sh.uniforms.uMark = FLD.uni.uMark; sh.uniforms.uDomain = FLD.uni.uDomain;
+      sh.vertexShader = 'uniform float uTime; uniform sampler2D uMark; varying vec3 vMark;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec4 wp0 = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        vec4 mk = texture2D(uMark, vec2((wp0.x + 64.0) / 128.0, (wp0.z + 64.0) / 128.0));
+        float hh = clamp(position.y / ${H.toFixed(2)}, 0.0, 1.0);
+        vMark = mk.rgb;
+        float dc = distance(wp0.xz, cameraPosition.xz);
+        transformed.y *= (1.0 - 0.7 * mk.r) * (1.0 - 0.7 * mk.b) * (1.0 - smoothstep(${(far * 0.72).toFixed(1)}, ${far.toFixed(1)}, dc));
+        float stiff = 1.0 - mk.g * 0.92;
+        float w = sin(uTime * 1.6 + wp0.x * 0.31 + wp0.z * 0.23) * 0.6 + sin(uTime * 2.7 + wp0.x * 0.9 - wp0.z * 0.6) * 0.25 + 0.25;
+        float ang = mk.a * 6.2831853;
+        transformed.x += (w * 0.2 * stiff * hh * hh) + cos(ang) * mk.b * hh * 0.45;
+        transformed.z += (w * 0.08 * stiff * hh * hh) + sin(ang) * mk.b * hh * 0.45;`);
+      sh.fragmentShader = 'uniform float uDomain; varying vec3 vMark;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 gc = diffuseColor.rgb;
+        gc = mix(gc, vec3(0.07, 0.05, 0.035), clamp(vMark.r * 1.1, 0.0, 1.0));
+        gc = mix(gc, vec3(0.72, 0.86, 1.0), clamp(vMark.g * 0.95, 0.0, 1.0));
+        gc = mix(gc, gc * vec3(0.5, 0.7, 1.3) + vec3(0.0, 0.02, 0.07), uDomain * 0.75);
+        diffuseColor.rgb = gc;`);
+    };
+    return m;
+  }
+  // 草の房（細い葉 7 枚。法線は上向きにそろえて、やわらかい明るさにする）
+  function tuftGeometry(seed) {
+    let s0 = seed; const rnd = () => { s0 = (s0 * 16807) % 2147483647; return s0 / 2147483647; };
+    const pos = [], col = [], nor = [], idx = [];
+    for (let b = 0; b < 7; b++) {
+      const a = rnd() * Math.PI * 2, r = rnd() * 0.16, x0 = Math.cos(a) * r, z0 = Math.sin(a) * r, h = 0.45 + rnd() * 0.5, lean = 0.1 + rnd() * 0.25, la = rnd() * Math.PI * 2;
+      const wd = 0.035 + rnd() * 0.025, fa = rnd() * Math.PI, fx = Math.cos(fa) * wd, fz = Math.sin(fa) * wd, v0 = pos.length / 3;
+      [[0, 1], [0.55, 0.75], [1, 0]].forEach(([t, wk], k) => {
+        const lx = Math.cos(la) * lean * t * t, lz = Math.sin(la) * lean * t * t, y = h * t;
+        if (k < 2) { pos.push(x0 + lx - fx * wk, y, z0 + lz - fz * wk, x0 + lx + fx * wk, y, z0 + lz + fz * wk); }
+        else pos.push(x0 + lx, y, z0 + lz);
+        const c = [0.1 + 0.42 * t, 0.24 + 0.5 * t, 0.05 + 0.16 * t];
+        for (let q = 0; q < (k < 2 ? 2 : 1); q++) { col.push(...c); nor.push(0, 1, 0); }
+      });
+      idx.push(v0, v0 + 1, v0 + 3, v0, v0 + 3, v0 + 2, v0 + 2, v0 + 3, v0 + 4);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setIndex(idx);
+    return g;
+  }
+  // 花（十字に組んだ小さな面と、上向きの面。色は 1 本ごとに変える）
+  function flowerGeometry() {
+    const pos = [], idx = [], s = 0.075, y = 0.42;
+    const quad = (a, b, c, d) => { const v = pos.length / 3; pos.push(...a, ...b, ...c, ...d); idx.push(v, v + 1, v + 2, v, v + 2, v + 3); };
+    quad([-s, y - s, 0], [s, y - s, 0], [s, y + s, 0], [-s, y + s, 0]);
+    quad([0, y - s, -s], [0, y - s, s], [0, y + s, s], [0, y + s, -s]);
+    quad([-s, y, -s], [s, y, -s], [s, y, s], [-s, y, s]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(pos.length).fill(1), 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(Array.from({ length: pos.length / 3 }, () => [0, 1, 0]).flat(), 3));
+    g.setIndex(idx);
+    return g;
+  }
+  // 地面の金の魔法陣（第3段階）
+  function domainCircleTex() {
+    return FX.canvasTex(1024, 1024, (c, w) => {
+      const C = w / 2; c.clearRect(0, 0, w, w); c.strokeStyle = '#ffffff'; c.fillStyle = '#ffffff'; c.lineCap = 'round';
+      const ring = (r, lw) => { c.lineWidth = lw; c.beginPath(); c.arc(C, C, r, 0, Math.PI * 2); c.stroke(); };
+      ring(500, 10); ring(470, 4); ring(330, 8); ring(300, 3); ring(150, 6); ring(120, 2);
+      for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; c.lineWidth = 4; c.beginPath(); c.moveTo(C + Math.cos(a) * 330, C + Math.sin(a) * 330); c.lineTo(C + Math.cos(a) * 470, C + Math.sin(a) * 470); c.stroke(); }
+      c.lineWidth = 5; c.beginPath(); for (let k = 0; k <= 7; k++) { const aa = ((k * 3) % 7 / 7) * Math.PI * 2 - Math.PI / 2, x = C + Math.cos(aa) * 300, y = C + Math.sin(aa) * 300; if (k) c.lineTo(x, y); else c.moveTo(x, y); } c.stroke(); // 七芒星
+      for (let k = 0; k < 36; k++) { const a = (k / 36) * Math.PI * 2; c.save(); c.translate(C + Math.cos(a) * 400, C + Math.sin(a) * 400); c.rotate(a + Math.PI / 2); c.lineWidth = 3; c.beginPath(); c.moveTo(-14, -10); c.lineTo(0, 12); c.lineTo(14, -10); c.moveTo(0, -14); c.lineTo(0, 4); c.stroke(); c.restore(); }
+      for (let k = 0; k < 7; k++) { const a = (k / 7) * Math.PI * 2 - Math.PI / 2; c.beginPath(); c.arc(C + Math.cos(a) * 300, C + Math.sin(a) * 300, 22, 0, Math.PI * 2); c.lineWidth = 5; c.stroke(); }
+    });
+  }
+  function buildField() {
+    const g = new THREE.Group(); decor.field = g; FLD.g = g; scene.add(g); g.visible = false;
+    stageSolids.field = [];
+    const S = stageSolids.field;
+    FLD.uni = { uTime: { value: 0 }, uDomain: { value: 0 }, uMark: { value: null } };
+    FLD.mark = new Uint8Array(MARK_N * MARK_N * 4);
+    FLD.markTex = new THREE.DataTexture(FLD.mark, MARK_N, MARK_N, THREE.RGBAFormat);
+    FLD.markTex.magFilter = THREE.LinearFilter; FLD.markTex.minFilter = THREE.LinearFilter; FLD.markTex.needsUpdate = true;
+    FLD.uni.uMark.value = FLD.markTex;
+    // 地面: 明るい草色（土の小さなむらと、草の葉の筋）
+    const gt = FX.canvasTex(256, 256, (c, w) => {
+      c.fillStyle = '#4f8a2e'; c.fillRect(0, 0, w, w);
+      for (let i = 0; i < 70; i++) { c.fillStyle = `rgba(${rand(40, 90) | 0},${rand(90, 140) | 0},${rand(20, 50) | 0},${rand(0.15, 0.35)})`; c.beginPath(); c.ellipse(rand(0, w), rand(0, w), rand(10, 40), rand(6, 24), rand(0, 3), 0, Math.PI * 2); c.fill(); }
+      for (let i = 0; i < 2600; i++) { const v = rand(0.6, 1.25); c.strokeStyle = `rgba(${(70 * v) | 0},${(130 * v) | 0},${(40 * v) | 0},${rand(0.2, 0.55)})`; c.lineWidth = 1; const x = rand(0, w), y = rand(0, w); c.beginPath(); c.moveTo(x, y); c.lineTo(x + rand(-2, 2), y - rand(2, 6)); c.stroke(); }
+      for (let i = 0; i < 160; i++) { c.fillStyle = `rgba(${rand(90, 130) | 0},${rand(70, 100) | 0},${rand(40, 60) | 0},${rand(0.15, 0.3)})`; c.fillRect(rand(0, w), rand(0, w), rand(1, 3), rand(1, 3)); }
+    });
+    gt.wrapS = gt.wrapT = THREE.RepeatWrapping; gt.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    const gIn = gt.clone(); gIn.needsUpdate = true; gIn.repeat.set(CH_SIZE / 5, CH_SIZE / 5);
+    const gOut = gt.clone(); gOut.needsUpdate = true; gOut.repeat.set(1 / 5, 1 / 5);
+    groundTex.field = { inner: gIn, outer: gOut };
+    // まわりの丘（極座標の網。草の模様は世界の位置で貼る）
+    {
+      const RS = [48.5, 50, 52, 55, 59, 64, 70, 77, 85, 95, 108, 125, 150, 190, 240], AN = 120, pos = [], col = [], uv = [], idx = [];
+      RS.forEach((r) => { for (let i = 0; i <= AN; i++) { const a = (i / AN) * Math.PI * 2, x = Math.cos(a) * r, z = Math.sin(a) * r, h = r < 49 ? 0.02 : hillH(x, z) + 0.02; pos.push(x, h, z); uv.push(x / 5, z / 5); const n = 0.82 + 0.18 * Math.sin(a * 11 + r * 0.3) + Math.min(0.15, h * 0.012); col.push(n * 0.95, n, n * 0.9); } });
+      for (let j = 0; j < RS.length - 1; j++) for (let i = 0; i < AN; i++) { const a = j * (AN + 1) + i, b = a + AN + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+      const hg = new THREE.BufferGeometry();
+      hg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); hg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); hg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      hg.setIndex(idx); hg.computeVertexNormals();
+      const ht = gt.clone(); ht.needsUpdate = true; ht.repeat.set(1, 1);
+      const hm = new THREE.Mesh(hg, new THREE.MeshLambertMaterial({ map: ht, vertexColors: true }));
+      hm.userData.fieldHills = true; g.add(hm);
+    }
+    // 森（丘の上の木と岩）。素材がなければ、簡単な木
+    let seed = 5252; const rr = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const AS = MG.Assets;
+    const trees = [];
+    for (let i = 0; i < 150; i++) { const a = rr() * Math.PI * 2, r = 57 + rr() * 45, x = Math.cos(a) * r, z = Math.sin(a) * r; if (Math.abs(x) < 9 && z > 45 && z < 75) continue; trees.push({ x, z, y: hillH(x, z) - 0.15, h: 8 + rr() * 7, ry: rr() * 6.28 }); }
+    if (AS && AS.modelInfo('tree1') && AS.modelInfo('tree2')) {
+      const big = { tree1: [], tree2: [] }, leafTint = () => new THREE.Color(0.85 + rr() * 0.3, 0.9 + rr() * 0.22, 0.75 + rr() * 0.2);
+      trees.forEach((t) => { const k = rr() < 0.5 ? 'tree2' : 'tree1'; big[k].push({ x: t.x, z: t.z, y: t.y, s: t.h / AS.modelInfo(k).height, ry: t.ry, tint: leafTint() }); });
+      Object.entries(big).forEach(([k, l]) => AS.instances(k, l, g));
+      if (AS.modelInfo('rock2')) { const rocks = []; for (let i = 0; i < 26; i++) { const a = rr() * Math.PI * 2, r = 50 + rr() * 22, x = Math.cos(a) * r, z = Math.sin(a) * r; const sc = 0.9 + rr() * 1.6; rocks.push({ x, z, y: hillH(x, z) - 0.2 * sc, s: sc, ry: rr() * 6.28 }); } AS.instances('rock2', rocks, g); }
+    } else {
+      const bark = new THREE.MeshLambertMaterial({ color: 0x5a3a24 }), leaf = new THREE.MeshLambertMaterial({ color: 0x3f7a2c, flatShading: true });
+      const tr = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.25, 0.35, 1, 6), bark, trees.length), lf = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), leaf, trees.length);
+      const mt = new THREE.Matrix4();
+      trees.forEach((t, i) => { mt.makeScale(1, t.h * 0.45, 1).setPosition(t.x, t.y + t.h * 0.22, t.z); tr.setMatrixAt(i, mt); mt.makeScale(t.h * 0.3, t.h * 0.34, t.h * 0.3).setPosition(t.x, t.y + t.h * 0.62, t.z); lf.setMatrixAt(i, mt); });
+      tr.frustumCulled = lf.frustumCulled = false; g.add(tr); g.add(lf);
+    }
+    // 原っぱの中の大岩（盾にできる。苔の色）
+    const rockM = new THREE.MeshStandardMaterial({ color: 0x8a8a7e, roughness: 0.95, flatShading: true });
+    const mossM = new THREE.MeshStandardMaterial({ color: 0x5a7a34, roughness: 1, flatShading: true });
+    [[-22, 8, 2.2], [24, 4, 2.6], [-14, -26, 2.0], [16, -24, 1.8], [-34, -6, 2.4], [33, -14, 2.0], [6, 22, 1.6]].forEach(([x, z, r], i) => {
+      const geo = new THREE.IcosahedronGeometry(r, 1), pa = geo.attributes.position;
+      for (let q = 0; q < pa.count; q++) { const k = 0.82 + prand(pa.getX(q) * 3 + i, pa.getY(q) * 3, pa.getZ(q) * 3) * 0.35; pa.setXYZ(q, pa.getX(q) * k, pa.getY(q) * k * 0.8, pa.getZ(q) * k); }
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, rockM); m.position.set(x, r * 0.45, z); m.rotation.y = i * 1.3; g.add(m);
+      const moss = new THREE.Mesh(new THREE.SphereGeometry(r * 0.92, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.32), mossM); moss.position.set(x, r * 0.62, z); moss.scale.set(1, 0.55, 1); g.add(moss);
+      addSolid(S, x, z, r * 0.78, r * 0.78, r * 1.25);
+    });
+    // 草（16m 四方のかたまりごとに分けて、画面の外のかたまりは描かない）
+    const tuft = [tuftGeometry(11), tuftGeometry(23), tuftGeometry(37)];
+    const grassMat = swayMaterial(0.95, 52), flowerMat = swayMaterial(0.5, 40);
+    const CELL = 16, NC = 8, H0 = NC * CELL / 2, col = new THREE.Color(), mt = new THREE.Matrix4();
+    const flowerCols = ['#4a6cff', '#3f5ae8', '#ff4a5a', '#ff7ab0', '#ffffff', '#ffe066', '#b07aff'];
+    for (let cz = 0; cz < NC; cz++) for (let cx = 0; cx < NC; cx++) {
+      const x0 = -H0 + cx * CELL, z0 = -H0 + cz * CELL, list = [], fl = [];
+      for (let i = 0; i < 300; i++) {
+        const x = x0 + rr() * CELL, z = z0 + rr() * CELL, r = Math.hypot(x, z);
+        if (r > 55) continue;
+        if (Math.abs(x) < 2.2 && z > 34 && z < 44) continue; // 帰還の門の前は短く刈ってある
+        list.push([x, hillH(x, z), z, 0.75 + rr() * 0.6]);
+        if (rr() < 0.32 && r < 50) fl.push([x + rr() - 0.5, z + rr() - 0.5, flowerCols[(rr() * flowerCols.length) | 0], 0.8 + rr() * 0.6]);
+      }
+      if (!list.length) continue;
+      const parts = [[], [], []]; list.forEach((p, i) => parts[i % 3].push(p));
+      parts.forEach((pl, k) => {
+        if (!pl.length) return;
+        const geo = new THREE.BufferGeometry(); const src = tuft[k];
+        geo.setAttribute('position', src.attributes.position); geo.setAttribute('color', src.attributes.color); geo.setAttribute('normal', src.attributes.normal); geo.setIndex(src.index);
+        geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(x0 + CELL / 2, 2, z0 + CELL / 2), CELL * 0.75 + 2);
+        const im = new THREE.InstancedMesh(geo, grassMat, pl.length);
+        pl.forEach(([x, y, z, s], i) => { mt.makeScale(s, s * (0.85 + ((i * 7) % 5) * 0.08), s).setPosition(x, y, z); im.setMatrixAt(i, mt); const v = 0.85 + ((i * 13) % 7) * 0.05; col.setRGB(v, v * (0.95 + ((i * 3) % 4) * 0.03), v * 0.9); im.setColorAt(i, col); });
+        im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
+        g.add(im); FLD.grassN += pl.length;
+      });
+      if (fl.length) {
+        const geo = flowerGeometry(); geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(x0 + CELL / 2, 1, z0 + CELL / 2), CELL * 0.75 + 1);
+        const im = new THREE.InstancedMesh(geo, flowerMat, fl.length);
+        fl.forEach(([x, z, c, s], i) => { mt.makeScale(s, s, s).setPosition(x, hillH(x, z), z); im.setMatrixAt(i, mt); col.set(c); im.setColorAt(i, col); });
+        im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
+        g.add(im); FLD.flowerN += fl.length;
+      }
+    }
+    // 帰還の門（南）: 白い石の輪と、青い渦
+    {
+      const stone = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.85, flatShading: true });
+      const z = 42;
+      [-1, 1].forEach((sd) => { const p = new THREE.Mesh(new THREE.BoxGeometry(1.1, 5.4, 1.1), stone); p.position.set(sd * 2.9, 2.7, z); g.add(p); addSolid(S, sd * 2.9, z, 0.6, 0.6, 5.4); });
+      const top = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.9, 1.3), stone); top.position.set(0, 5.8, z); g.add(top);
+      const m = new THREE.Mesh(new THREE.CircleGeometry(2.4, 40), new THREE.MeshBasicMaterial({ map: FX.circleTex, color: 0x4fa8ff, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      m.position.set(0, 2.7, z); g.add(m); FLD.portal = m;
+      const gl = FX.glowSprite('#4fa8ff', 6); gl.position.set(0, 2.7, z); g.add(gl);
+      const sign = makeSignboard('村へ帰る', Object.assign({ sub: 'TO VILLAGE', w: 2.6, h: 1.0, posts: 1.1 }, WOOD_SIGN)); sign.position.set(5.2, 0, 39.5); sign.rotation.y = Math.PI - 0.35; g.add(sign);
+    }
+    // 第3段階: 浮かぶ遺跡（ふだんは地面の下）と、地面の金の魔法陣
+    {
+      const st = new THREE.MeshStandardMaterial({ color: 0xcfc6b4, roughness: 0.8, flatShading: true, emissive: 0x302818, emissiveIntensity: 0.4 });
+      const rune = new THREE.MeshBasicMaterial({ color: 0xffd36a, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2 + 0.2, r = 34 + (i % 3) * 4, x = Math.cos(a) * r, z = Math.sin(a) * r, o = new THREE.Group();
+        if (i % 3 === 0) { // 折れた柱
+          const h = 5 + (i % 4); const c = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, h, 10), st); c.position.y = h / 2; o.add(c);
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.6, 2.4), st); cap.position.y = h + 0.3; o.add(cap);
+          const rg = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.06, 6, 24), rune); rg.rotation.x = Math.PI / 2; rg.position.y = h * 0.6; o.add(rg);
+        } else if (i % 3 === 1) { // アーチのかけら
+          const ar = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.55, 6, 12, Math.PI * 0.75), st); ar.position.y = 1.5; ar.rotation.z = 0.3; o.add(ar);
+        } else { // 浮かぶ石の板
+          const sl = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.7, 2.2), st); sl.position.y = 0.4; o.add(sl);
+          const ln = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.12), rune); ln.rotation.x = -Math.PI / 2; ln.position.y = 0.76; o.add(ln);
+        }
+        o.position.set(x, -16, z); o.rotation.y = -a + Math.PI / 2; g.add(o);
+        FLD.ruins.push({ o, x, z, fy: (i % 3 === 0 ? 0 : 3 + (i % 4) * 1.6), ph: i * 1.7, spin: (i % 3 === 2 ? 0.15 : 0) * (i % 2 ? 1 : -1) });
+      }
+      FLD.circleMat = new THREE.MeshBasicMaterial({ map: domainCircleTex(), color: 0xffcf6a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+      const cm = new THREE.Mesh(new THREE.PlaneGeometry(86, 86), FLD.circleMat); cm.rotation.x = -Math.PI / 2; cm.position.y = 0.06; cm.visible = false; g.add(cm); FLD.circle = cm;
+    }
+    stash.field = { props: [], pillars: [], walls: [] };
+  }
+  // 草の反応を描く（p: 中心, r: 半径, kind: 'burn' 焦げ / 'frost' 凍り / 'flat' なびき / 'heal' 元に戻す, k: 強さ 0〜1）
+  W.fieldMark = function (p, r, kind, k) {
+    if (W.stage !== 'field' || !FLD.mark || !p) return false;
+    k = k == null ? 1 : k; r = Math.max(0.8, Math.min(14, r));
+    const M = FLD.mark, x0 = Math.floor(p.x + 64 - r), x1 = Math.ceil(p.x + 64 + r), z0 = Math.floor(p.z + 64 - r), z1 = Math.ceil(p.z + 64 + r);
+    for (let z = Math.max(0, z0); z <= Math.min(MARK_N - 1, z1); z++) for (let x = Math.max(0, x0); x <= Math.min(MARK_N - 1, x1); x++) {
+      const dx = x + 0.5 - 64 - p.x, dz = z + 0.5 - 64 - p.z, d = Math.hypot(dx, dz) / r; if (d > 1) continue;
+      const f = (1 - d * d) * k, i = (z * MARK_N + x) * 4;
+      if (kind === 'burn') { M[i] = Math.min(255, M[i] + 255 * f); M[i + 1] = Math.max(0, M[i + 1] - 200 * f); }
+      else if (kind === 'frost') { M[i + 1] = Math.min(255, M[i + 1] + 255 * f); M[i] = Math.max(0, M[i] - 120 * f); }
+      else if (kind === 'flat') { const v = Math.min(255, M[i + 2] + 255 * f); if (v > M[i + 2]) { M[i + 2] = v; M[i + 3] = Math.round(((Math.atan2(dz, dx) / (Math.PI * 2)) + 1) % 1 * 255); } }
+      else if (kind === 'heal') { M[i] = Math.max(0, M[i] - 255 * f); M[i + 1] = Math.max(0, M[i + 1] - 255 * f); M[i + 2] = Math.max(0, M[i + 2] - 255 * f); }
+    }
+    FLD.dirty = true;
+    return true;
+  };
+  W.fieldMarkAt = (x, z) => { if (!FLD.mark) return null; const ix = Math.floor(x + 64), iz = Math.floor(z + 64); if (ix < 0 || iz < 0 || ix >= MARK_N || iz >= MARK_N) return null; const i = (iz * MARK_N + ix) * 4, M = FLD.mark; return { burn: M[i] / 255, frost: M[i + 1] / 255, flat: M[i + 2] / 255 }; }; // 動作確認用
+  // 天の領域（第3段階）: 0 = ふつうの草原 → 1 = 星空と浮かぶ遺跡
+  W.fieldDomain = function (k, instant) { FLD.domainTo = Math.max(0, Math.min(1, k)); if (instant) FLD.domain = FLD.domainTo; };
+  // 草原を戦いの最初の状態にする（反応の跡を消す・遺跡を沈める）。帰還の門と始まりの場所を返す
+  W.buildField = function (data) {
+    if (!FLD.g) buildField();
+    FLD.mark.fill(0); FLD.dirty = true; FLD.domain = FLD.domainTo = 0;
+    FLD.ruins.forEach((r) => { r.o.position.y = -16; r.o.visible = false; });
+    const start = { x: 0, z: 36 }, portal = { x: 0, z: 42.5 };
+    W.dun = { field: true, doors: [], signs: [], data, start, portal, stairs: { x: 0, z: -999 }, stairsOpen: false, stairsParts: [], area: 0, theme: null };
+    if (W.stage === 'field') { solids = stageSolids.field; applyTime(timeK); }
+    return W.dun;
+  };
+  function updateField(dt) {
+    FLD.uni.uTime.value += dt;
+    // 反応の跡は少しずつ元に戻る（焦げは約 1 分、凍りは約 30 秒、なびきは約 8 秒）
+    FLD.decayT -= dt;
+    if (FLD.decayT <= 0) {
+      FLD.decayT = 0.25; const M = FLD.mark; let any = false;
+      for (let i = 0; i < M.length; i += 4) { if (M[i] | M[i + 1] | M[i + 2]) { any = true; if (M[i]) M[i] = Math.max(0, M[i] - 1); if (M[i + 1]) M[i + 1] = Math.max(0, M[i + 1] - 2); if (M[i + 2]) M[i + 2] = Math.max(0, M[i + 2] - 8); } }
+      if (any) FLD.dirty = true;
+    }
+    FLD.upT -= dt;
+    if (FLD.dirty && FLD.upT <= 0) { FLD.markTex.needsUpdate = true; FLD.dirty = false; FLD.upT = 0.08; }
+    // 天の領域
+    if (FLD.domain !== FLD.domainTo) { FLD.domain += Math.sign(FLD.domainTo - FLD.domain) * Math.min(Math.abs(FLD.domainTo - FLD.domain), dt / 4); }
+    const k = FLD.domain;
+    FLD.uni.uDomain.value = k;
+    if (Math.abs(timeK - k) > 1e-4) { timeK = timeTarget = k; applyTime(k); }
+    FLD.ruins.forEach((r, i) => {
+      const e = Math.max(0, Math.min(1, k * 1.6 - (i % 4) * 0.12)), ee = e * e * (3 - 2 * e);
+      r.o.visible = e > 0.001;
+      if (!r.o.visible) return;
+      r.o.position.y = -16 + (16 + r.fy) * ee + Math.sin(clock * 0.7 + r.ph) * 0.35 * ee;
+      r.o.rotation.y += dt * r.spin;
+    });
+    FLD.circle.visible = k > 0.01;
+    FLD.circleMat.opacity = Math.max(0, k * 1.2 - 0.2) * (0.45 + Math.sin(clock * 1.5) * 0.08);
+    FLD.circle.rotation.z += dt * 0.03;
+    if (FLD.portal) FLD.portal.rotation.z += dt * 0.8;
+  }
+
+  // ステージを切り替える（'practice' / 'arena' / 'town' / 'dungeon' / 'field'）。地形は元どおりにする
+  const STAGES = ['practice', 'arena', 'town', 'dungeon', 'field'];
   W.setStage = function (name) {
     name = STAGES.includes(name) ? name : 'practice';
     if (name === W.stage) return false;
+    const fromField = W.stage === 'field';
     stashStage(W.stage);
     decor[W.stage].visible = false;
     W.stage = name;
     if (name === 'arena' && !decor.arena) buildArena();
     else if (name === 'town' && !decor.town) { buildTown(); stash.town = { props: [], pillars: [], walls: [] }; unstashStage('town'); }
     else if (name === 'dungeon' && !stash.dungeon) { ensureDungeonDecor(); }
+    else if (name === 'field' && !decor.field) { buildField(); unstashStage('field'); }
     else unstashStage(name);
+    // 第52版: 草原は昼から始まる（第3段階で星空へ）。出るときは、選んでいた昼・夜に戻す
+    if (name === 'field') { FLD.domain = FLD.domainTo = 0; timeK = timeTarget = 0; }
+    else if (fromField) { timeTarget = W.mode === 'day' ? 0 : 1; timeK = timeTarget; }
     solids = stageSolids[name] || [];
     decor[name].visible = true;
     applyGround(name);
@@ -2399,6 +2701,7 @@
       dunLights.pool.forEach((l, i) => { const e = near[i]; if (!e) { l.intensity = 0; return; } const t = e[0]; l.color.set(t.col || dunLights.col || 0xff8a3e); l.position.set(t.x, t.y, t.z); l.intensity = 1.05 * (1 + Math.sin(clock * 9 + t.ph) * 0.08 + Math.sin(clock * 23 + t.ph * 2) * 0.05); });
     }
     if (W.stage === 'dungeon') { updateDoors(dt); updateIce(dt); }
+    if (W.stage === 'field' && FLD.g) updateField(dt);
     if (W.stage === 'dungeon') for (const a of dunAnim) {
       if (a.torch) { a.torch.scale.setScalar(1.0 * (1 + Math.sin(clock * 9 + a.ph) * 0.1 + Math.sin(clock * 23 + a.ph) * 0.05)); continue; }
       if (a.face) { if (playerPos) a.face.rotation.y = Math.atan2(playerPos.x - a.face.position.x, playerPos.z - a.face.position.z); continue; }

@@ -658,7 +658,7 @@
         return { id: 'mon:' + k, name: ok ? E.label : '？？？', sub: ok ? '弱点 ' + af.weak.map((e) => MG.ELEMENTS[e].label).join('・') : 'まだ戦っていない', right: '', c1: ok && c ? c.c1 : '#3c4062', c2: ok && c ? c.c2 : '#2a2e48', locked: !ok, fav: false }; };
       const MONS = Object.keys(MG.RPG.ENEMIES);
       const EN = MG.RPG.ENEMIES;
-      rows.push({ head: '魔物' }, ...MONS.filter((k) => !EN[k].boss && !EN[k].hidden).map(row), { head: '守護者' }, ...MONS.filter((k) => EN[k].boss).map(row), { head: '隠し部屋' }, ...MONS.filter((k) => EN[k].hidden).map(row));
+      rows.push({ head: '魔物' }, ...MONS.filter((k) => !EN[k].boss && !EN[k].hidden).map(row), { head: '守護者' }, ...MONS.filter((k) => EN[k].boss && !EN[k].field).map(row), { head: '草原' }, ...MONS.filter((k) => EN[k].field).map(row), { head: '隠し部屋' }, ...MONS.filter((k) => EN[k].hidden).map(row));
     } else if (bookTab !== 'secret') {
       const inTab = made.filter((e) => tabOf(e) === bookTab);
       // 属性の選択肢: このタブにある属性だけ
@@ -716,12 +716,12 @@
     const E = MG.RPG.ENEMIES[k], af = MG.RPG.AFFINITY[k] || { weak: [], resist: [] };
     if (!save.met[k]) {
       el.style.setProperty('--c1', '#5a5f88');
-      el.innerHTML = `<div class="bd-rank">${E.boss ? '守護者' : E.hidden ? '隠し部屋の魔物' : '魔物'}</div><div class="bd-name locked">？？？</div><p class="bd-note">${E.hidden ? 'どこかの階の隠し部屋にいる、物凄く強い魔物。' : ''}ダンジョンでこの${E.boss ? '守護者' : '魔物'}と戦うと、名前と弱点・耐性がここに載ります。</p>`;
+      el.innerHTML = `<div class="bd-rank">${E.field ? '草原のボス' : E.boss ? '守護者' : E.hidden ? '隠し部屋の魔物' : '魔物'}</div><div class="bd-name locked">？？？</div><p class="bd-note">${E.hidden ? 'どこかの階の隠し部屋にいる、物凄く強い魔物。' : ''}${E.field ? '村の「草原の門」の先にいる。' : ''}${E.field ? '草原で' : 'ダンジョンで'}この${E.field ? 'ボス' : E.boss ? '守護者' : '魔物'}と戦うと、名前と弱点・耐性がここに載ります。</p>`;
       return;
     }
     const chips = (list) => list.map((e) => `<span class="mon-el" style="--c1:${MG.ELEMENTS[e].c1}">${esc(MG.ELEMENTS[e].label)}</span>`).join('');
     el.style.setProperty('--c1', af.weak[0] ? MG.ELEMENTS[af.weak[0]].c1 : '#8a8fb8');
-    el.innerHTML = `<div class="bd-rank">${E.boss ? '守護者' : E.hidden ? '隠し部屋の魔物' : '魔物'}</div><div class="bd-name">${esc(E.label)}</div>
+    el.innerHTML = `<div class="bd-rank">${E.field ? '草原のボス' : E.boss ? '守護者' : E.hidden ? '隠し部屋の魔物' : '魔物'}</div><div class="bd-name">${esc(E.label)}</div>
       <dl class="mon-af">
         <div class="mon-weak"><dt>弱点 <small>ダメージ ${MG.RPG.WEAK_MULT} 倍・数字が黄色</small></dt><dd>${chips(af.weak)}</dd></div>
         <div class="mon-resist"><dt>耐性 <small>ダメージ ${MG.RPG.RESIST_MULT} 倍・数字が灰色</small></dt><dd>${chips(af.resist)}</dd></div>
@@ -1173,6 +1173,7 @@
   let mapT = 0;
   function drawMinimap() {
     const cv = $('minimap'), D = G.dun;
+    if (D.on && D.field) return drawFieldMap(cv);
     if (!D.on || !D.data || !D.explored) return;
     const g = cv.getContext('2d'), N = D.data.N;
     // 第48版: 隠し部屋の階は、迷路の東どなりに別の空間がある。地図はふだん迷路だけ（大きさを変えない）、空間の中にいるときは空間だけを描く
@@ -1206,6 +1207,62 @@
     g.beginPath(); g.moveTo(0, -7); g.lineTo(5, 5); g.lineTo(-5, 5); g.closePath(); g.fill(); g.restore();
     g.restore();
   }
+  // 第52版: 草原の地図（丸い原っぱ全体。ボス・仲間・帰還の門・自分）
+  function drawFieldMap(cv) {
+    const g = cv.getContext('2d'), S = cv.width, R = (W.FIELD_R || 46) + 2, k = S / 2 / R;
+    const X = (x) => S / 2 + x * k, Z = (z) => S / 2 + z * k;
+    g.clearRect(0, 0, S, S);
+    g.fillStyle = 'rgba(90,150,80,0.5)'; g.beginPath(); g.arc(S / 2, S / 2, (W.FIELD_R || 46) * k, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = 'rgba(200,230,170,0.6)'; g.lineWidth = 1.5; g.stroke();
+    const dot = (x, z, col, r) => { g.fillStyle = col; g.beginPath(); g.arc(X(x), Z(z), r, 0, Math.PI * 2); g.fill(); };
+    if (W.dun && W.dun.portal) dot(W.dun.portal.x, W.dun.portal.z, '#4fa8ff', 5);
+    (G.enemyDots ? G.enemyDots() : []).forEach((e) => dot(e.x, e.z, '#ffd86a', 6));
+    (G.mateDots ? G.mateDots() : []).forEach((m) => { dot(m.x, m.z, m.color, 4.5); if (m.down) { g.strokeStyle = '#ff4a4a'; g.lineWidth = 2; g.beginPath(); g.arc(X(m.x), Z(m.z), 8, 0, Math.PI * 2); g.stroke(); } });
+    const p = G.playerPos(), yaw = G.playerYaw();
+    g.save(); g.translate(X(p.x), Z(p.z)); g.rotate(-yaw); g.fillStyle = '#ffffff';
+    g.beginPath(); g.moveTo(0, -7); g.lineTo(5, 5); g.lineTo(-5, 5); g.closePath(); g.fill(); g.restore();
+  }
+  // 第52版: ボスの名前などを画面の上に大きく出す字幕（small: 段階が変わったときの小さめの字幕）
+  let titleEl = null, titleTimer = 0;
+  function bossTitle(title, sub, small) {
+    if (!titleEl) { titleEl = document.createElement('div'); titleEl.className = 'boss-title'; titleEl.setAttribute('role', 'status'); document.body.appendChild(titleEl); }
+    titleEl.classList.remove('show'); void titleEl.offsetWidth;
+    titleEl.classList.toggle('small', !!small);
+    titleEl.innerHTML = `<div class="bt-line"></div><div class="bt-h">${esc(title)}</div><div class="bt-sub">${esc(sub || '')}</div><div class="bt-line"></div>`;
+    titleEl.classList.add('show');
+    clearTimeout(titleTimer); titleTimer = setTimeout(() => titleEl.classList.remove('show'), small ? 2400 : 3400);
+  }
+  // 第52版: とどめの演出。今の画面を写して、ひびの入ったガラスのように割れて飛び散らせる
+  function shatter(canvas) {
+    let url = '';
+    try { url = canvas.toDataURL('image/jpeg', 0.85); } catch (e) { return false; }
+    if (!url || url.length < 1000) return false;
+    const w = window.innerWidth, h = window.innerHeight, box = document.createElement('div');
+    box.className = 'shatter'; document.body.appendChild(box);
+    const C = 8, Rw = 5, pts = [];
+    for (let j = 0; j <= Rw; j++) { const row = []; for (let i = 0; i <= C; i++) { const edge = i === 0 || j === 0 || i === C || j === Rw; row.push([(i / C) * w + (edge ? 0 : (Math.random() - 0.5) * (w / C) * 0.7), (j / Rw) * h + (edge ? 0 : (Math.random() - 0.5) * (h / Rw) * 0.7)]); } pts.push(row); }
+    const cx = w / 2, cy = h / 2;
+    const shard = (tri) => {
+      const el = document.createElement('div'); el.className = 'shard';
+      el.style.backgroundImage = `url(${url})`; el.style.backgroundSize = `${w}px ${h}px`;
+      el.style.clipPath = `polygon(${tri.map((q) => q[0].toFixed(1) + 'px ' + q[1].toFixed(1) + 'px').join(',')})`;
+      const mx = (tri[0][0] + tri[1][0] + tri[2][0]) / 3, my = (tri[0][1] + tri[1][1] + tri[2][1]) / 3;
+      el.style.transformOrigin = `${mx.toFixed(1)}px ${my.toFixed(1)}px`;
+      box.appendChild(el);
+      const dx = mx - cx, dy = my - cy, L = Math.hypot(dx, dy) || 1, sp = 260 + Math.random() * 420, delay = 320 + (L / Math.hypot(cx, cy)) * 160 + Math.random() * 80;
+      if (el.animate) el.animate([
+        { transform: 'translate(0,0) rotate(0deg) scale(0.985)', opacity: 1 },
+        { transform: `translate(${((dx / L) * sp).toFixed(0)}px, ${((dy / L) * sp * 0.6 + 380 + Math.random() * 300).toFixed(0)}px) rotate(${((Math.random() - 0.5) * 140).toFixed(0)}deg) scale(0.8)`, opacity: 0 },
+      ], { duration: 1150 + Math.random() * 300, delay, easing: 'cubic-bezier(.35,.05,.75,.6)', fill: 'forwards' });
+    };
+    for (let j = 0; j < Rw; j++) for (let i = 0; i < C; i++) {
+      const a = pts[j][i], b = pts[j][i + 1], c = pts[j + 1][i + 1], d = pts[j + 1][i];
+      if ((i + j) % 2) { shard([a, b, c]); shard([a, c, d]); } else { shard([a, b, d]); shard([b, c, d]); }
+    }
+    const fl = document.createElement('div'); fl.className = 'shatter-flash'; box.appendChild(fl);
+    setTimeout(() => box.remove(), 2100);
+    return true;
+  }
   function updateRpgHud(dt) {
     updateLvBox();
     const D = G.dun;
@@ -1216,6 +1273,7 @@
       $('dun-hp-fill').parentElement.classList.toggle('low', D.hp < D.maxHp * 0.3);
       $('dun-hp-num').textContent = `${Math.max(0, Math.ceil(D.hp))} / ${D.maxHp}`;
       $('dun-loot').textContent = `${D.run ? D.run.gold : 0} G`;
+      $('loot-box').hidden = !!D.field; // 第52版: 草原では何も拾わない
       mapT -= dt || 0.016;
       if (mapT <= 0) { mapT = 0.2; drawMinimap(); }
     }
@@ -1225,19 +1283,19 @@
   $('portal-yes').addEventListener('click', () => { AU.click(); close(false); G.leaveByPortal(); });
   $('portal-no').addEventListener('click', () => { AU.click(); close(); });
   MG.UI = {
-    toast,
+    toast, bossTitle, shatter,
     confirmPortal(run) {
       $('portal-confirm-note').hidden = !(G.coop.on && G.dun.coop);
-      $('portal-confirm-body').textContent = run ? `拾った ${run.gold} G と、この回の経験値を持って村へ帰ります。` : '村へ帰ります。';
+      $('portal-confirm-body').textContent = G.dun.field ? (G.dun.fieldWon ? '村へ帰ります。' : '村へ帰ります（草原では何も手に入らず、何も失いません）。') : run ? `拾った ${run.gold} G と、この回の経験値を持って村へ帰ります。` : '村へ帰ります。';
       open('portal-confirm');
     },
     onProgress() { saveProgress(); updateLvBox(); if (current === 'shop') renderShop(); if (current === 'temple') renderTemple(); renderSlots(); if (current === 'crafter') renderCrafter(); },
     onLevelUp(u) { showLevelUp(u); saveProgress(); renderSlots(); },
     onStage(name) {
-      document.body.classList.remove('stage-town', 'stage-practice', 'stage-dungeon', 'stage-arena');
+      document.body.classList.remove('stage-town', 'stage-practice', 'stage-dungeon', 'stage-arena', 'stage-field');
       document.body.classList.add('stage-' + name);
       $('spot-prompt').hidden = true;
-      if (name === 'town') toast('村: 神殿・杖の店は近づいて F キー。ダンジョンと練習場は、門の渦（ポータル）に触れると入れる', 3600);
+      if (name === 'town') toast('村: 神殿・杖の店は近づいて F キー。ダンジョン・草原・練習場は、門の渦（ポータル）に触れると入れる', 3600);
       else if (name === 'practice') toast('練習場（北の門の渦に触れると村へ戻る）', 2600);
     },
     onSpot(sp) {
@@ -1246,6 +1304,12 @@
       if (sp) el.innerHTML = `<kbd>F</kbd><b>${esc(sp.label)}</b>${esc(sp.hint)}`;
     },
     onFloor(fl, boss) {
+      if (G.dun.field) { // 第52版: 草原
+        $('dun-floor').textContent = '草原・天の魔導王'; $('dun-floor').classList.add('boss'); fitFloorLabel($('dun-floor'));
+        $('dun-down').hidden = true;
+        toast('草原: 天の魔導王が空から降りてくる。倒しても何も手に入らず、倒れても何も失わない。南の門から村へ帰れる', 5200);
+        return;
+      }
       const area = MG.RPG.areaOf ? MG.RPG.areaOf(fl).name : '';
       $('dun-floor').textContent = `地下 ${fl} 階・${area}${boss ? '（守護者）' : ''}`; // 第36版: 地域の名前
       $('dun-floor').classList.toggle('boss', !!boss);
@@ -1265,7 +1329,7 @@
         el.hidden = false;
         return;
       }
-      el.innerHTML = `<div class="dd-title">倒れた…</div><div class="dd-sub">${name ? esc(name) + 'にやられた。' : ''}拾った物と、この回の経験値を失って、神殿で蘇ります</div>`;
+      el.innerHTML = `<div class="dd-title">倒れた…</div><div class="dd-sub">${name ? esc(name) + 'にやられた。' : ''}${G.dun.field ? '村に戻ります（何も失いません）' : '拾った物と、この回の経験値を失って、神殿で蘇ります'}</div>`;
       el.hidden = false;
     },
     onRevived() {
@@ -1276,11 +1340,20 @@
       saveProgressNow();
       const el = $('dun-down');
       el.classList.remove('waiting');
-      el.innerHTML = '<div class="dd-title">全滅…</div><div class="dd-sub">全員が倒れた。拾った物と、この回の経験値を失って、神殿で蘇ります</div>';
+      el.innerHTML = `<div class="dd-title">全滅…</div><div class="dd-sub">全員が倒れた。${G.dun.field ? '村に戻ります（何も失いません）' : '拾った物と、この回の経験値を失って、神殿で蘇ります'}</div>`;
       el.hidden = false;
     },
     onDungeonEnd(sum) {
       $('dun-down').hidden = true;
+      if (sum.field) { // 第52版: 草原の結果（報酬はない）
+        const tm = `${Math.floor(sum.time / 60)}分${String(sum.time % 60).padStart(2, '0')}秒`;
+        $('dun-result-h').textContent = sum.won ? '討伐' : sum.how === 'portal' ? '帰還' : sum.how === 'host' ? '通信が切れたため帰還' : sum.party ? '全滅' : '倒れた';
+        $('dun-result-body').innerHTML = (sum.won ? '<div class="dr-big">天の魔導王を倒した！</div>' : '<div class="dr-big">天の魔導王は倒せなかった</div>')
+          + `<div>かかった時間: ${tm}</div><div>人数: ${sum.n} 人</div><div>草原では何も手に入らず、何も失いません</div>`;
+        saveProgressNow();
+        open('dun-result');
+        return;
+      }
       const won = sum.how === 'portal' || sum.how === 'host';
       $('dun-result-h').textContent = sum.how === 'host' ? '通信が切れたため帰還' : won ? '帰還' : sum.party ? '全滅' : '神殿で蘇った';
       const lv = sum.level !== sum.startLevel ? `Lv ${sum.startLevel} → ${sum.level}` : `Lv ${sum.level}`;

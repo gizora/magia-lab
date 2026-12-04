@@ -818,3 +818,23 @@ kbd { font-family: var(--sans); font-size: 11px; padding: 1px 6px; border-radius
 .pt-prompt b { color: var(--gold); }
 .pp-bar i { display: block; height: 100%; background: #9dffb0; }
 .dun-down.waiting { justify-content: flex-start; padding-top: 14vh; background: radial-gradient(circle, rgba(60, 0, 10, 0.05), rgba(20, 0, 4, 0.5)); }
+
+/* 第52版: 草原のボス戦（ボスの名前の字幕・とどめで画面が割れる演出） */
+.boss-title { position: fixed; left: 50%; top: 22%; transform: translate(-50%, 0); z-index: 7; pointer-events: none; text-align: center; opacity: 0; transition: opacity 0.5s ease, transform 0.6s ease; min-width: 360px; }
+.boss-title.show { opacity: 1; transform: translate(-50%, -8px); }
+.boss-title .bt-h { font-family: var(--serif); font-weight: 700; font-size: 52px; letter-spacing: 0.32em; color: #fff3c8; text-shadow: 0 0 18px rgba(255, 200, 90, 0.9), 0 0 42px rgba(120, 200, 255, 0.55), 0 2px 2px rgba(0, 0, 0, 0.6); padding-left: 0.32em; }
+.boss-title .bt-sub { font-family: var(--sans); font-size: 16px; letter-spacing: 0.18em; color: #d8ecff; text-shadow: 0 0 10px rgba(0, 20, 60, 0.9); margin-top: 6px; }
+.boss-title .bt-line { height: 1px; margin: 10px auto; width: 70%; background: linear-gradient(90deg, transparent, rgba(255, 216, 106, 0.95), transparent); }
+.boss-title.small { top: 30%; }
+.boss-title.small .bt-h { font-size: 34px; }
+.boss-title.small .bt-sub { font-size: 14px; }
+.shatter { position: fixed; inset: 0; z-index: 8; pointer-events: none; overflow: hidden; }
+.shatter .shard { position: absolute; inset: 0; background-repeat: no-repeat; will-change: transform, opacity; filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.9)); }
+.shatter .shatter-flash { position: absolute; inset: 0; background: #ffffff; opacity: 0; animation: shatter-flash 0.6s ease-out 0.28s; }
+@keyframes shatter-flash { 0% { opacity: 0; } 15% { opacity: 0.75; } 100% { opacity: 0; } }
+.pt-dest-row { display: flex; gap: 10px; align-items: center; justify-content: center; margin: 10px 0 2px; font-size: 14px; color: var(--muted); }
+.pt-dest { display: inline-flex; gap: 6px; }
+.pt-dest button[aria-pressed="true"] { background: rgba(255, 216, 106, 0.18); border-color: rgba(255, 216, 106, 0.85); color: #fff3c8; }
+.pt-dest button:disabled { cursor: default; }
+.pt-dest button:disabled[aria-pressed="false"] { opacity: 0.45; }
+.pt-dest button:disabled[aria-pressed="true"] { opacity: 1; }

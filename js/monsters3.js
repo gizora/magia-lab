@@ -107,6 +107,42 @@
   MON.register('abyssdrake', dragonProcBuild, dragonProcAnim); // Blender のモデルがあれば、ファイルの最後で差しかえる
 
   // ======================================================================
+  //  第52版: 天の魔導王（草原のボス）。ふだんは Blender のモデル（js/model-data-boss.js）。これは読み込む前に使う簡単な形
+  //  t.armsN（2 / 4 / 6）で、背中の光の腕を見せる。光輪は前後の軸で回る
+  // ======================================================================
+  MON.register('skylord', function (std, g, P) {
+    const S = 1.45;
+    const robe = std({ color: 0x1a2050, roughness: 0.75, side: THREE.DoubleSide, flatShading: true });
+    const gold = std({ color: 0xe0b050, roughness: 0.3, metalness: 0.5, emissive: 0x6a4410, emissiveIntensity: 0.6 });
+    const mask = std({ color: 0xe8dcc0, roughness: 0.35 });
+    const gem = std({ color: 0x7ad8ff, emissive: 0x3ab8ff, emissiveIntensity: 2.4 });
+    const light = std({ color: 0x9ad8ff, emissive: 0x5ab8ff, emissiveIntensity: 1.8, transparent: true, opacity: 0.55, depthWrite: false });
+    const body = pivot(g, 0, 0, 0); P.body = body;
+    add(body, new THREE.ConeGeometry(0.85 * S, 2.1 * S, 18, 1, true), robe, [0, 1.3 * S, 0]);
+    add(body, new THREE.TorusGeometry(0.66 * S, 0.025 * S, 4, 24), gold, [0, 0.75 * S, 0], [Math.PI / 2, 0, 0]);
+    add(body, new THREE.CylinderGeometry(0.2 * S, 0.24 * S, 0.8 * S, 10), robe, [0, 2.65 * S, 0]);
+    add(body, new THREE.SphereGeometry(0.3 * S, 10, 8), robe, [0, 2.95 * S, 0], null, [1.4, 0.7, 0.9]);
+    [-1, 1].forEach((sd) => add(body, new THREE.SphereGeometry(0.2 * S, 10, 8), gold, [sd * 0.4 * S, 3.0 * S, 0], null, [1.1, 0.5, 1]));
+    add(body, new THREE.OctahedronGeometry(0.07 * S, 0), gem, [0, 2.82 * S, 0.24 * S]);
+    const head = pivot(body, 0, 3.3 * S, 0); P.head = head;
+    add(head, new THREE.ConeGeometry(0.22 * S, 0.7 * S, 12), robe, [0, 0.12 * S, -0.04 * S]);
+    add(head, new THREE.SphereGeometry(0.13 * S, 12, 10), mask, [0, 0, 0.09 * S], null, [0.9, 1.15, 0.7]);
+    add(head, new THREE.OctahedronGeometry(0.035 * S, 0), gem, [0, 0.13 * S, 0.19 * S]);
+    P.halo = pivot(head, 0, 0.12 * S, -0.42 * S);
+    add(P.halo, new THREE.TorusGeometry(0.62 * S, 0.022 * S, 6, 40), gold); add(P.halo, new THREE.TorusGeometry(0.48 * S, 0.015 * S, 6, 32), gold);
+    P.arms = [-1, 1].map((sd) => { const L = limb(body, sd * 0.42 * S, 2.95 * S, 0, 0.45 * S, 0.42 * S, 0.06 * S, robe, gold); L.a.rotation.z = sd * 0.35; return L; });
+    P.light = [[2.88, 0.55], [2.58, -0.25]].map(([y, up]) => { const grp = pivot(body, 0, y * S, -0.16 * S); grp.userData.arms = [-1, 1].map((sd) => { const L = limb(grp, sd * 0.16 * S, 0, 0, 0.62 * S, 0.58 * S, 0.075 * S, light, light); L.a.rotation.z = sd * (1.57 - up); L.b.rotation.x = -0.6; return L; }); grp.scale.setScalar(0.001); return grp; });
+    P.lightK = [0, 0];
+  }, function (t, o) {
+    const P = t.parts, tm = o.time + o.phase, strike = o.k > 0 ? Math.sin(o.k * Math.PI) : 0, dt = Math.min(0.1, o.dt || 0);
+    P.body.position.y = Math.sin(tm * 1.3) * 0.12;
+    P.halo.rotation.z += dt * 1.2;
+    P.arms.forEach((a, i) => { a.a.rotation.x = -0.3 - strike * 1.5 + Math.sin(tm + i) * 0.08; });
+    const n = t.armsN || 2;
+    P.light.forEach((grp, i) => { const want = n >= (i ? 6 : 4) ? 1 : 0; P.lightK[i] += (want - P.lightK[i]) * Math.min(1, dt * 2.5); grp.scale.setScalar(Math.max(0.001, P.lightK[i])); grp.userData.arms.forEach((L, j) => { L.a.rotation.x = -strike * 1.2 + Math.sin(tm * 1.4 + i + j) * 0.15; }); });
+  });
+
+  // ======================================================================
   //  Blender で作ったモデル（第45版で深淵の魔竜、第47版で隠し部屋の 4 体みんな）
   //  形のデータは js/model-data.js（js/model-glb.js で読む）。データがないときは、上の手作りの形を使う。
   // ======================================================================
@@ -123,16 +159,18 @@
     minotaur: { scale: 1.4, idle: 'idle', move: 'run', moveRef: 3.0, glows: [{ bone: 'head', color: '#ff3020', size: 0.35, pos: [0, 2.42, 0.66] }] },
     lich: { scale: 1.05, idle: 'idle', move: 'run', moveRef: 2.6, glows: [{ bone: 'handL', color: '#4ac8ff', size: 0.9, pos: [0.76, 1.6, 0.48] }, { bone: 'handR', color: '#ff7a20', size: 0.9, pos: [-0.76, 1.6, 0.48] }, { bone: 'head', color: '#6ad0ff', size: 0.25, pos: [0, 2.29, 0.17] }] },
     dragon: { scale: 2.0, idle: 'idle', move: 'run', moveRef: 2.4, glows: [{ bone: 'head', color: '#ff6a10', size: 0.6, pos: [0, 2.66, 1.1] }, { bone: 'head', color: '#ff8a20', size: 0.22, pos: [0.175, 2.89, 1.0] }, { bone: 'head', color: '#ff8a20', size: 0.22, pos: [-0.175, 2.89, 1.0] }] }, // 第50版: 口と両目
+    // 第52版: 天の魔導王。halo: 光輪（骨 halo）を回す速さ。arms: 背中の光の腕（骨 arm2root* / arm3root*）を t.armsN に合わせて見せる。glass: 半透明に光らせる材質の名前
+    skylord: { scale: 1.45, idle: 'idle', move: 'run', moveRef: 3.4, halo: 1.2, arms: true, glass: '光の腕', glows: [{ bone: 'chest', color: '#7ad8ff', size: 1.1, pos: [0, 2.8, 0.3] }, { bone: 'head', color: '#7ad8ff', size: 0.5, pos: [0, 3.47, 0.22] }, { bone: 'head', color: '#ffd36a', size: 0.4, pos: [0, 3.34, 0.2] }] },
     iceking: { scale: 1.15, idle: 'idle', move: 'run', moveRef: 2.8, glows: [{ bone: 'head', color: '#8ae0ff', size: 0.3, pos: [0, 2.36, 0.21] }, { bone: 'head', color: '#8ae0ff', size: 0.9, pos: [0, 2.7, 0.1] }, { bone: 'handR', color: '#8ae0ff', size: 0.9, pos: [-0.56, 0.42, 0.39] }] }, // 第50版: 目・王冠・大剣
   };
   const GLB_PEAK = { attack: 0.65, cast: 0.75 }; // 攻撃のため（o.k 0→1）が終わる時点の、動きの中の時刻（振り下ろす・突き出す）
   function glbBuild(kind, std, g, P) {
     const C = GLB_CFG[kind];
     const lin2s = (a) => new THREE.Color(a[0], a[1], a[2]).convertLinearToSRGB(); // std は sRGB の色を受け取って直すので、逆に直して渡す
-    const M = MG.ModelGLB.instance(kind, (m) => std({
+    const M = MG.ModelGLB.instance(kind, (m) => std(Object.assign({
       color: lin2s(m.color), vertexColors: true, roughness: m.rough, metalness: Math.min(0.4, m.metal),
       side: m.double ? THREE.DoubleSide : THREE.FrontSide, emissive: m.emissive ? lin2s(m.emissive) : 0x000000, emissiveIntensity: m.emissive ? m.ei : 1,
-    }));
+    }, C.glass && m.name.includes(C.glass) ? { transparent: true, opacity: 0.5, depthWrite: false, emissiveIntensity: 2.2, side: THREE.DoubleSide } : {})));
     const root = M.root; root.scale.setScalar(C.scale); g.add(root);
     P.glows = []; P.glowBase = [];
     for (const q of C.glows || []) {
@@ -153,6 +191,8 @@
     Object.defineProperty(P, 'act', { value: act, enumerable: false });
     Object.assign(P, { w: 0, mv: 0, atk: null, cur: 'attack', atkT: 0, rel: 0 });
     if (C.orbit && M.bones.orbit) { P.orbitBone = M.bones.orbit; P.orbitQ = M.bones.orbit.quaternion.clone(); P.orbitA = Math.random() * 6; }
+    if (C.halo && M.bones.halo) { P.orbitBone = M.bones.halo; P.orbitQ = M.bones.halo.quaternion.clone(); P.orbitA = 0; } // 第52版: 光輪も同じ仕組みで回す（骨の軸が前後を向いている）
+    if (C.arms) { P.armBones = [2, 3].map((n) => ['L', 'R'].map((s) => M.bones['arm' + n + 'root' + s]).filter(Boolean)); P.lightK = [0, 0]; }
     // 壁の向こうか調べる点: 形を包む球の、まん中・左右・前後・上（球は js/model-glb.js で決めている）
     const sph = M.meshes[0].geometry.boundingSphere, c = sph.center, r = sph.radius * 0.6;
     P.losMesh = M.meshes[0];
@@ -190,7 +230,8 @@
     P.skip += dt;
     if (P.camD > 30 && !P.odd) { P.odd = true; return; }
     P.odd = false; P.mixer.update(P.skip);
-    if (P.orbitBone) { P.orbitA += P.skip * C.orbit * (1 + P.w * 2); P.orbitBone.quaternion.copy(P.orbitQ).multiply(_q.setFromAxisAngle(UP, P.orbitA)); }
+    if (P.orbitBone) { P.orbitA += P.skip * (C.orbit || C.halo) * (1 + P.w * 2); P.orbitBone.quaternion.copy(P.orbitQ).multiply(_q.setFromAxisAngle(UP, P.orbitA)); }
+    if (P.armBones) { const n = t.armsN || 2; P.armBones.forEach((bs, i) => { const want = n >= (i ? 6 : 4) ? 1 : 0; P.lightK[i] += (want - P.lightK[i]) * Math.min(1, P.skip * 2.5); const k = Math.max(0.001, P.lightK[i]); bs.forEach((b) => b.scale.setScalar(k)); }); }
     P.skip = 0;
     const tm = o.time + o.phase;
     P.glows.forEach((sp, i) => sp.scale.setScalar(P.glowBase[i] * (1 + P.w * (P.cur === 'cast' ? 1.6 : 0.6) + Math.sin(tm * 6 + i) * 0.1)));
