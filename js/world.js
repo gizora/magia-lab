@@ -72,6 +72,12 @@
     if (typeof townWinMats !== 'undefined') townWinMats.forEach((m) => { m.emissiveIntensity = 0.12 + 0.9 * lampK; });
     if (castleMat) { castleMat.color.setScalar(0.5); castleMat.emissive.copy(scene.fog.color).multiplyScalar(0.62); }
     if (W.stage === 'dungeon') { dirLight.intensity *= 0.04; amb.intensity = 0.14; amb.color.setRGB(0.32, 0.27, 0.24); }
+    if (fieldK) { // 第54版: 草原は暗くして、光る技を映えさせる。大技をためている間は、もう一段暗くなる（FLD.dimNow）
+      const dk = Math.max(0.1, (0.5 - 0.15 * FLD.domain) * (1 - FLD.dimNow * 0.75)) + (1 - FLD.base) * 0.5;
+      hemi.intensity *= dk; dirLight.intensity *= dk * 0.85; amb.intensity *= dk;
+      renderer.toneMappingExposure *= (0.92 - FLD.dimNow * 0.3) + (1 - FLD.base) * 0.15;
+      scene.fog.color.multiplyScalar(0.75 * (1 - FLD.dimNow * 0.6));
+    }
     circleMat.opacity = L(a.circle, b.circle);
   }
 
@@ -1843,8 +1849,8 @@
   //  - まわりは丘と森。第3段階で「天の領域」に変わる（空が星空になり、浮かぶ遺跡がせり上がり、地面に金の魔法陣。W.fieldDomain）
   // ======================================================================
   const FIELD_R = 120; W.FIELD_R = FIELD_R;
-  const FLD = { cells: [], cam: new THREE.Vector3(0, 0, 96), ruinK: 0, rifts: [], g: null, uni: null, mark: null, markTex: null, decayT: 0, upT: 0, dirty: false, ruins: [], circle: null, circleMat: null, domain: 0, domainTo: 0, portal: null, grassN: 0, flowerN: 0, motesT: 0 };
-  W.fieldInfo = () => ({ grass: FLD.grassN, flowers: FLD.flowerN, domain: Math.round(FLD.domain * 100) / 100, ruins: FLD.ruins.length, built: !!FLD.g });
+  const FLD = { base: 0.8, baseTo: 0.8, dimNow: 0, dimTo: 0, dimT: 0, cells: [], cam: new THREE.Vector3(0, 0, 96), ruinK: 0, rifts: [], g: null, uni: null, mark: null, markTex: null, decayT: 0, upT: 0, dirty: false, ruins: [], circle: null, circleMat: null, domain: 0, domainTo: 0, portal: null, grassN: 0, flowerN: 0, motesT: 0 };
+  W.fieldInfo = () => ({ base: Math.round(FLD.base * 100) / 100, dim: Math.round(FLD.dimNow * 100) / 100, grass: FLD.grassN, flowers: FLD.flowerN, domain: Math.round(FLD.domain * 100) / 100, ruins: FLD.ruins.length, built: !!FLD.g });
   const MARK_N = 256, MARK_H = 128; // 草の反応の表: 256×256 マス（1 マス 1m）。原点のまわり 256m 四方
   // まわりの丘の高さ（原っぱの中は 0）
   function hillH(x, z) {
@@ -2111,11 +2117,14 @@
   };
   W.fieldMarkAt = (x, z) => { if (!FLD.mark) return null; const ix = Math.floor(x + MARK_H), iz = Math.floor(z + MARK_H); if (ix < 0 || iz < 0 || ix >= MARK_N || iz >= MARK_N) return null; const i = (iz * MARK_N + ix) * 4, M = FLD.mark; return { burn: M[i] / 255, frost: M[i + 1] / 255, flat: M[i + 2] / 255 }; }; // 動作確認用
   // 天の領域（第3段階）: 0 = ふつうの草原 → 1 = 星空と浮かぶ遺跡
+  // 第54版: 大技をためている間、まわりを暗くする（k: 0〜1、dur 秒）／空の明るさの土台（0.8 = 暗い夕暮れ、0 = 昼。倒したあとに晴れる）
+  W.fieldDim = function (k, dur) { k = Math.max(0, Math.min(1, +k || 0)); FLD.dimTo = FLD.dimT > 0 ? Math.max(FLD.dimTo, k) : k; FLD.dimT = Math.max(FLD.dimT, +dur || 0); };
+  W.fieldBase = function (b) { FLD.baseTo = Math.max(0, Math.min(1, +b || 0)); };
   W.fieldDomain = function (k, instant) { FLD.domainTo = Math.max(0, Math.min(1, k)); if (instant) FLD.domain = FLD.domainTo; };
   // 草原を戦いの最初の状態にする（反応の跡を消す・遺跡を沈める）。帰還の門と始まりの場所を返す
   W.buildField = function (data) {
     if (!FLD.g) buildField();
-    FLD.mark.fill(0); FLD.dirty = true; FLD.domain = FLD.domainTo = 0;
+    FLD.mark.fill(0); FLD.dirty = true; FLD.domain = FLD.domainTo = 0; FLD.base = FLD.baseTo = 0.8; FLD.dimNow = FLD.dimTo = FLD.dimT = 0;
     FLD.ruins.forEach((r) => { r.o.position.y = -30; r.o.visible = false; }); FLD.ruinK = 0;
     const start = { x: 0, z: 96 }, portal = { x: 0, z: 104.5 };
     W.dun = { field: true, doors: [], signs: [], data, start, portal, stairs: { x: 0, z: -999 }, stairsOpen: false, stairsParts: [], area: 0, theme: null };
@@ -2137,7 +2146,11 @@
     if (FLD.domain !== FLD.domainTo) { FLD.domain += Math.sign(FLD.domainTo - FLD.domain) * Math.min(Math.abs(FLD.domainTo - FLD.domain), dt / 4); }
     const k = FLD.domain;
     FLD.uni.uDomain.value = k;
-    if (Math.abs(timeK - k) > 1e-4) { timeK = timeTarget = k; applyTime(k); }
+    FLD.dimT -= dt; const dWant = FLD.dimT > 0 ? FLD.dimTo : 0, d0 = FLD.dimNow, b0 = FLD.base;
+    FLD.dimNow += (dWant - FLD.dimNow) * Math.min(1, dt * (dWant > FLD.dimNow ? 3 : 1.2));
+    FLD.base += Math.sign(FLD.baseTo - FLD.base) * Math.min(Math.abs(FLD.baseTo - FLD.base), dt / 3);
+    const tk = FLD.base + (1 - FLD.base) * k;
+    if (Math.abs(timeK - tk) > 1e-4 || Math.abs(d0 - FLD.dimNow) > 1e-4 || b0 !== FLD.base) { timeK = timeTarget = tk; applyTime(tk); }
     // 遠い草のかたまりは描かない（第53版: 広げたので、近くの約 60 かたまりだけ）
     FLD.cellT = (FLD.cellT || 0) - dt;
     if (FLD.cellT <= 0) { FLD.cellT = 0.2; const cx = FLD.cam.x, cz = FLD.cam.z; FLD.cells.forEach((c) => { const v = Math.hypot(c.x - cx, c.z - cz) < 80; if (c.ms[0].visible !== v) c.ms.forEach((m) => (m.visible = v)); }); }
@@ -2174,7 +2187,7 @@
     else if (name === 'field' && !decor.field) { buildField(); unstashStage('field'); }
     else unstashStage(name);
     // 第52版: 草原は昼から始まる（第3段階で星空へ）。出るときは、選んでいた昼・夜に戻す
-    if (name === 'field') { FLD.domain = FLD.domainTo = 0; timeK = timeTarget = 0; }
+    if (name === 'field') { FLD.domain = FLD.domainTo = 0; FLD.base = FLD.baseTo = 0.8; FLD.dimNow = FLD.dimT = 0; timeK = timeTarget = 0.8; } // 第54版: 草原は暗い夕暮れから始まる
     else if (fromField) { timeTarget = W.mode === 'day' ? 0 : 1; timeK = timeTarget; }
     solids = stageSolids[name] || [];
     decor[name].visible = true;

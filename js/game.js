@@ -5097,7 +5097,7 @@
     const gl = FX.glowSprite(color, size * 1.1); gl.material = gl.material.clone(); gl.material.opacity = 0; gl.position.copy(pos); scene.add(gl);
     let t = 0; const sp = o.spin != null ? o.spin : Math.random() < 0.5 ? -1.6 : 1.6, grow = o.grow || 0.3;
     return skyAdd({
-      upd(dt) { t += dt; const a = Math.min(1, t / grow) * Math.min(1, Math.max(0, (life - t) / 0.35)); mat.opacity = a * 0.95; gl.material.opacity = a * (o.glow != null ? o.glow : 0.45); m.scale.setScalar(0.4 + 0.6 * Math.min(1, t / grow)); m.rotateZ(dt * sp); return t >= life; },
+      upd(dt) { t += dt; const a = Math.min(1, t / grow) * Math.min(1, Math.max(0, (life - t) / 0.35)); mat.opacity = a * 0.95; const gd = camera ? Math.min(1, Math.max(0, (pos.distanceTo(camera.position) - size * 0.55) / (size * 0.7))) : 1; gl.material.opacity = a * (o.glow != null ? o.glow : 0.45) * gd; /* 第54版: カメラに近い魔法陣は、にじみの光が画面を白く覆わないよう薄くする */ m.scale.setScalar(0.4 + 0.6 * Math.min(1, t / grow)); m.rotateZ(dt * sp); return t >= life; },
       end() { scene.remove(m); scene.remove(gl); m.geometry.dispose(); mat.dispose(); gl.material.dispose(); },
     });
   }
@@ -5338,6 +5338,7 @@
     t.castNext = k !== 'repel' && k !== 'blink'; t.windup = Math.max(t.windup, 0.7);
     if ((k === 'swords' || k === 'gate') && Array.isArray(p.c) && Array.isArray(p.a)) {
       const step = clamp(p.w || 0.12, 0.03, 0.3), n = Math.min(40, p.c.length);
+      if (W.fieldDim) W.fieldDim(k === 'gate' ? 0.45 : 0.2, 1.0 + n * step); // 第54版: 技の間はまわりを暗く
       if (k === 'gate') { const gp = vec(p.g); if (gp) circleFx(gp, t.center.clone().sub(gp).setY(0).normalize().negate(), 16, '#ffd86a', 1.2 + n * step + 0.5, { big: true, spin: 0.6, grow: 0.6 }); }
       p.c.slice(0, n).forEach((c, i) => {
         const cp = vec(c), tp = vec(p.a[i]) || vec(p.a[0]); if (!cp || !tp) return;
@@ -5353,7 +5354,7 @@
     }
     if (k === 'cage' && Array.isArray(p.s)) {
       p.s.slice(0, 4).forEach((s) => {
-        const c = vec(s); if (!c) return; const y0 = W.heightAt(c.x, c.z), N = 12;
+        const c = vec(s); if (!c) return; const y0 = W.heightAt(c.x, c.z), N = 12; if (W.fieldDim) W.fieldDim(0.35, 1.8);
         circleFx(new V3(c.x, y0 + 0.12, c.z), UP, 19, '#ff6a4a', 1.7, { big: true, spin: 0.8 });
         for (let i = 0; i < N; i++) {
           const a = (i / N) * Math.PI * 2, cp = new V3(c.x + Math.cos(a) * 9, y0 + (i % 2 ? 3.6 : 1.3), c.z + Math.sin(a) * 9), tp = new V3(c.x, y0 + 1.1, c.z);
@@ -5364,10 +5365,12 @@
       AU.cast('arcane'); return true;
     }
     if (k === 'rift' && Array.isArray(p.l)) {
+      if (W.fieldDim) W.fieldDim(0.4, 1.7);
       p.l.slice(0, 4).forEach((l) => { if (!Array.isArray(l) || l.length < 4) return; riftFx(clamp(l[0], -FR, FR), clamp(l[1], -FR, FR), clamp(l[2], -FR, FR), clamp(l[3], -FR, FR), d, 1.45); });
       AU.cast('void'); return true;
     }
     if (k === 'judge' && Array.isArray(p.s)) {
+      if (W.fieldDim) W.fieldDim(0.75, 3.3);
       p.s.slice(0, 4).forEach((s) => { if (!Array.isArray(s)) return; judgeFx(clamp(s[0], -FR, FR), clamp(s[1], -FR, FR), d, 3.1); });
       AU.cast('light'); AU.secret(); if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('天墜', '赤い輪の外へ逃げろ', true);
       return true;
@@ -5379,6 +5382,7 @@
   }
   // 登場: 空に巨大な魔法陣とひび（どの画面でも）
   function skyIntro(t) {
+    if (W.fieldDim) W.fieldDim(0.55, 4.2);
     circleFx(new V3(t.pos.x, 22, t.pos.z), new V3(0, -1, 0), 34, '#ffd86a', 4.6, { big: true, spin: 0.35, grow: 1.4 });
     circleFx(new V3(t.pos.x, 23, t.pos.z), new V3(0, -1, 0), 20, '#7ad8ff', 4.4, { spin: -0.8, grow: 1.6 });
     after(0.3, () => { if (t.alive) spaceBreak(new V3(t.pos.x, 21, t.pos.z), true, 3.6); });
@@ -5392,7 +5396,7 @@
     FX.flash(c, '#ffd86a', 10, 50, 0.5); FX.ring(new V3(t.pos.x, gy + 0.2, t.pos.z), '#ffd86a', 1, 22, 0.8);
     FX.emit(c, { count: 200, c1: '#ffd86a', c2: '#7ad8ff', speed: 14, up: 3, life: 1.1, size: 0.6, drag: 2 });
     circleFx(new V3(t.pos.x, gy + 0.15, t.pos.z), UP, 26, '#ffd86a', 2.8, { big: true, spin: 0.7 });
-    spaceBreak(c, true, 0.7);
+    spaceBreak(c, true, 0.7); if (W.fieldDim) W.fieldDim(0.7, 1.6);
     AU.secret(); st.shake = Math.max(st.shake, 0.7);
     if (W.fieldMark) W.fieldMark(t.pos, 14, 'flat', 1);
     if (D.alive && flatDist(t.pos, player.pos) < 12) hurtPlayer(Math.round(t.dmg * 0.6), c, t.E.label); // 衝撃波（近くにいると痛い）
@@ -5503,7 +5507,7 @@
     st.shatterReq = true; st.shake = Math.max(st.shake, 0.9);
     AU.secret();
     after(1.4, () => { if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('討伐', '天の魔導王を討ち取った'); });
-    after(3.2, () => { if (W.fieldDomain) W.fieldDomain(0); if (W.fieldMark) W.fieldMark(new V3(0, 0, 0), 14, 'heal', 1); if (MG.UI && MG.UI.toast) MG.UI.toast('空が晴れた。南の帰還の門から村へ帰れます', 4200); });
+    after(3.2, () => { if (W.fieldBase) W.fieldBase(0.05); if (W.fieldDomain) W.fieldDomain(0); if (W.fieldMark) W.fieldMark(new V3(0, 0, 0), 14, 'heal', 1); if (MG.UI && MG.UI.toast) MG.UI.toast('空が晴れた。南の帰還の門から村へ帰れます', 4200); });
   }
   // ======================================================================
   //  第43版: 守護者の部屋の結界と、入ったら背後で閉まる扉
