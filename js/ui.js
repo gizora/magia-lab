@@ -30,7 +30,7 @@
     ['decomposition', 'gravity'],
   ];
   // known: 一度でも放った魔法 { 並び: { best: 1回で与えた最大ダメージ, casts: 発動回数, t: 初めて放った時刻 } }
-  let save = { slots: DEFAULT_SLOTS, known: {}, secrets: [], best: 0, sound: true, sens: 1, seen: false, time: 'night', shake: 1, pad: true, voiceOk: false, voiceOn: true, bgm: 0.6, bgmOn: true };
+  let save = { slots: DEFAULT_SLOTS, known: {}, secrets: [], best: 0, sound: true, sens: 1, seen: false, time: 'night', shake: 1, pad: true, voiceOk: false, voiceOn: true, bgm: 0.6, bgmOn: true, env: 0.6 };
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
@@ -84,6 +84,7 @@
     save.voiceOn = save.voiceOn !== false;
     save.bgm = typeof save.bgm === 'number' ? Math.max(0, Math.min(1, save.bgm)) : 0.6;
     save.bgmOn = save.bgmOn !== false;
+    save.env = typeof save.env === 'number' ? Math.max(0, Math.min(1, save.env)) : 0.6; // 第59版: 環境音の大きさ
     // 成長（第26版）: はじめて遊ぶ人と、前の版から続ける人は、Lv1・${MG.RPG.START_GOLD} G から
     if (!save.rpg || typeof save.rpg !== 'object') save.rpg = { gold: MG.RPG.START_GOLD };
   }
@@ -93,7 +94,7 @@
   // ---- セーブデータの書き出し・読み込み（公開サイトや別のパソコンへ移すため） ----
   // ブラウザは開いた場所（index.html を直接・start.bat・公開サイト）ごとに保存を分けるので、ファイルで持ち運べるようにする
   const EXPORT_APP = 'magia-lab';
-  const IMPORT_KEYS = ['slots', 'wandSlots', 'wand', 'known', 'secrets', 'fav', 'best', 'sound', 'sens', 'seen', 'time', 'shake', 'pad', 'voiceOn', 'bgm', 'bgmOn', 'vsName', 'rpg'];
+  const IMPORT_KEYS = ['slots', 'wandSlots', 'wand', 'known', 'secrets', 'fav', 'best', 'sound', 'sens', 'seen', 'time', 'shake', 'pad', 'voiceOn', 'bgm', 'bgmOn', 'env', 'vsName', 'rpg'];
   function exportText() {
     const data = {}; IMPORT_KEYS.forEach((k) => { if (save[k] !== undefined) data[k] = save[k]; });
     return JSON.stringify({ app: EXPORT_APP, format: 1, exported: new Date().toISOString(), data });
@@ -120,6 +121,7 @@
     if (typeof out.best !== 'number' || !isFinite(out.best) || out.best < 0) delete out.best;
     if (typeof out.sens !== 'number' || !isFinite(out.sens)) delete out.sens; else out.sens = Math.max(0.3, Math.min(2.5, out.sens));
     if (typeof out.bgm !== 'number' || !isFinite(out.bgm)) delete out.bgm;
+    if (typeof out.env !== 'number' || !isFinite(out.env)) delete out.env; else out.env = Math.max(0, Math.min(1, out.env)); // 第59版
     ['wand', 'time'].forEach((k) => { if (out[k] !== undefined && typeof out[k] !== 'string') delete out[k]; });
     ['sound', 'seen', 'pad', 'voiceOn', 'bgmOn'].forEach((k) => { if (out[k] !== undefined) out[k] = !!out[k]; });
     if (out.vsName !== undefined) out.vsName = MG.Net && MG.Net.cleanName ? MG.Net.cleanName(out.vsName) : String(out.vsName).replace(/[\u0000-\u001f<>]/g, '').slice(0, 12);
@@ -866,6 +868,7 @@
     $('btn-voice-menu').textContent = V.wanted ? 'オン' : 'オフ';
     $('btn-voice-menu').disabled = !V.supported;
     $('bgm-vol').value = save.bgm;
+    $('env-vol').value = save.env;
     $('btn-bgm').setAttribute('aria-pressed', save.bgmOn ? 'true' : 'false');
     $('btn-bgm').textContent = save.bgmOn ? 'オン' : 'オフ';
     const fsOn = !!document.fullscreenElement;
@@ -884,6 +887,7 @@
   $('btn-time').addEventListener('click', () => { AU.click(); setTime(save.time === 'day' ? 'night' : 'day'); toast(save.time === 'day' ? '昼の練習場' : '夜の練習場'); if (!G.isTouch()) G.lockPointer(); });
   document.querySelectorAll('[data-time]').forEach((b) => b.addEventListener('click', () => { AU.click(); setTime(b.dataset.time); }));
   $('bgm-vol').addEventListener('input', (e) => { save.bgm = +e.target.value; AU.setBgmVolume(save.bgm); persistSoon(); });
+  $('env-vol').addEventListener('input', (e) => { save.env = +e.target.value; if (AU.setEnvVolume) AU.setEnvVolume(save.env); persistSoon(); });
   $('btn-bgm').addEventListener('click', () => { save.bgmOn = !save.bgmOn; AU.setBgmEnabled(save.bgmOn); persist(); renderMenu(); });
 
   // 全画面
@@ -1499,7 +1503,7 @@
 
   $('btn-start').addEventListener('click', () => {
     AU.unlock();
-    AU.setBgmVolume(save.bgm); AU.setBgmEnabled(save.bgmOn); AU.setMood(save.time === 'day' ? 0 : 1); AU.bgmStart();
+    AU.setBgmVolume(save.bgm); AU.setBgmEnabled(save.bgmOn); if (AU.setEnvVolume) AU.setEnvVolume(save.env); AU.setMood(save.time === 'day' ? 0 : 1); AU.bgmStart();
     $('title').hidden = true;
     $('hud').hidden = false;
     $('touch-ui').hidden = !G.isTouch();

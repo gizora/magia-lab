@@ -4177,6 +4177,21 @@
     updateAimMarker();
   }
 
+  // 第59版: 場所と戦いの様子から、BGM と環境音の場面を決める（0.25 秒ごと）
+  let musT = 0;
+  function musicScene(dt) {
+    if (!AU.setScene || (musT -= dt) > 0) return;
+    musT = 0.25;
+    let s = W.stage, k = 1, o = null;
+    if (s === 'field' && D.on && D.field) {
+      const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord');
+      s = t ? 'boss' : D.fieldWon ? 'dawn' : 'field'; if (t) k = t.skPh || 1;
+    } else if (s === 'dungeon') {
+      const dd = W.dun && W.dun.data, b = dd && dd.boss ? targets.find((q) => q.isEnemy && q.alive && q.E && q.E.boss) : null;
+      if (b) { s = 'guard'; k = b.hp < b.maxHp * 0.5 ? 2 : 1; } else if (dd && dd.iceField) o = { ice: true };
+    } else if (s !== 'town' && s !== 'arena') s = 'practice';
+    AU.setScene(s, k, o);
+  }
   function frame(ts) {
     requestAnimationFrame(frame);
     const now = ts / 1000;
@@ -4194,6 +4209,7 @@
       camera.position.set(player.pos.x, player.pos.y + EYE, player.pos.z);
       FX.update(dt * 0.25);
     }
+    musicScene(realDt);
     W.follow(camera.position);
     renderer.render(scene, camera);
     if (st.shatterReq) { st.shatterReq = false; if (MG.UI && MG.UI.shatter) MG.UI.shatter(renderer.domElement); } // 第52版: 描いた直後の画面を割る
@@ -5178,6 +5194,7 @@
     const gl = FX.glowSprite(color, size * 1.1); gl.material = gl.material.clone(); gl.material.opacity = 0; gl.position.copy(pos); scene.add(gl);
     let wr = null, wd = null;
     if (o.warn) { // 第57版: 技の予告の輪。灯った灯籠の光が届く所では、赤い縁と薄い塗りを足してくっきり見せる
+      if (AU.boss) AU.boss('warn', ap(pos)); // 第59版: 予告の音
       const R = size / 2, wm = (op) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
       wr = new THREE.Mesh(new THREE.RingGeometry(R * 0.9, R, 96), wm()); wd = new THREE.Mesh(new THREE.CircleGeometry(R * 0.9, 64), wm());
       wr.material.depthTest = false; wr.renderOrder = 12; // 縁は草に隠れないよう、上に重ねて描く
@@ -5463,14 +5480,14 @@
       if (W.fieldDim) W.fieldDim(0.75, 3.3);
       const js = p.s.slice(0, 4).filter(Array.isArray).map((s) => [clamp(s[0], -FR, FR), clamp(s[1], -FR, FR)]);
       skyTimeline(t, 'judge', [ // 第56版: 天墜の時間割
-        [0, 'ため', () => { swarmMode('gather', 2.75); t.holdCast = 2.9; if (js[0]) skyGaze(t, js[0][0], js[0][1], 3.1); js.forEach(([x, z]) => W.fieldLight({ x, z, r: JUDGE_R * 2.4, c: '#ff3a2a', k: 0.85, life: 3.1, mode: 'grow' })); }],
-        [2.75, '静止', () => swarmMode('still', 0.35)],
-        [3.1, '着弾', () => { swarmMode('burst', 1.0); js.forEach(([x, z]) => { W.fieldLight({ x, z, r: 36, c: '#fff0c0', k: 1, life: 0.9, mode: 'flash' }); lanternsOut(x, z, JUDGE_R + 6); }); }],
+        [0, 'ため', () => { if (AU.boss) AU.boss('charge'); swarmMode('gather', 2.75); t.holdCast = 2.9; if (js[0]) skyGaze(t, js[0][0], js[0][1], 3.1); js.forEach(([x, z]) => W.fieldLight({ x, z, r: JUDGE_R * 2.4, c: '#ff3a2a', k: 0.85, life: 3.1, mode: 'grow' })); }],
+        [2.75, '静止', () => { swarmMode('still', 0.35); if (AU.boss) AU.boss('still'); }],
+        [3.1, '着弾', () => { swarmMode('burst', 1.0); if (AU.boss && js.length) { let bj = js[0], bd = 1e9; js.forEach((q) => { const dd = Math.hypot(q[0] - player.pos.x, q[1] - player.pos.z); if (dd < bd) { bd = dd; bj = q; } }); AU.boss('judgeHit', ap(new V3(bj[0], 1, bj[1]))); } js.forEach(([x, z]) => { W.fieldLight({ x, z, r: 36, c: '#fff0c0', k: 1, life: 0.9, mode: 'flash' }); lanternsOut(x, z, JUDGE_R + 6); }); }],
         [3.5, '余韻', () => js.forEach(([x, z]) => W.fieldLight({ x, z, r: 16, c: '#ff8a30', k: 0.6, life: 3.5 }))],
         [5.0, '戻す', () => swarmMode('orbit')],
       ]);
       p.s.slice(0, 4).forEach((s) => { if (!Array.isArray(s)) return; judgeFx(clamp(s[0], -FR, FR), clamp(s[1], -FR, FR), d, 3.1); });
-      AU.cast('light'); AU.secret(); if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('天墜', '赤い輪の外へ逃げろ', true);
+      AU.cast('light'); if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('天墜', '赤い輪の外へ逃げろ', true);
       return true;
     }
     if (k === 'blink') { blinkFx(clamp(p.x0, -FR, FR), clamp(p.y, -2, 30), clamp(p.z0, -FR, FR), clamp(p.x1, -FR, FR), clamp(p.z1, -FR, FR)); return true; }
@@ -5603,9 +5620,9 @@
   function skyIntro(t) {
     swarmReset(t.center);
     skyTimeline(t, 'intro', [ // 第56版: 降りてくる間は群れが盾の輪に。着地で光がはじける
-      [0, 'ため', () => { swarmMode('shield', 3.9); W.fieldLight({ x: t.pos.x, z: t.pos.z, r: 40, c: '#7ad8ff', k: 0.7, life: 4.3, mode: 'grow' }); }],
+      [0, 'ため', () => { if (AU.boss) AU.boss('descend'); swarmMode('shield', 3.9); W.fieldLight({ x: t.pos.x, z: t.pos.z, r: 40, c: '#7ad8ff', k: 0.7, life: 4.3, mode: 'grow' }); }],
       [3.9, '静止', () => swarmMode('still', 0.35)],
-      [4.25, '着弾', () => { swarmMode('burst', 0.9); W.fieldLight({ x: t.pos.x, z: t.pos.z, r: 46, c: '#ffe6a0', k: 1, life: 1.0, mode: 'flash' }); }],
+      [4.25, '着弾', () => { if (AU.boss) AU.boss('land', ap(t.center)); swarmMode('burst', 0.9); W.fieldLight({ x: t.pos.x, z: t.pos.z, r: 46, c: '#ffe6a0', k: 1, life: 1.0, mode: 'flash' }); }],
       [5.2, '戻す', () => swarmMode('orbit')],
     ]);
     if (W.fieldDim) W.fieldDim(0.55, 4.2);
@@ -5629,7 +5646,7 @@
     FX.emit(c, { count: 200, c1: '#ffd86a', c2: '#7ad8ff', speed: 14, up: 3, life: 1.1, size: 0.6, drag: 2 });
     circleFx(new V3(t.pos.x, gy + 0.15, t.pos.z), UP, 26, '#ffd86a', 2.8, { big: true, spin: 0.7 });
     spaceBreak(c, true, 0.7); if (W.fieldDim) W.fieldDim(0.7, 1.6);
-    AU.secret(); st.shake = Math.max(st.shake, 0.7);
+    if (AU.boss) AU.boss('phase', ap(c), want); else AU.secret(); st.shake = Math.max(st.shake, 0.7);
     if (W.fieldMark) W.fieldMark(t.pos, 14, 'flat', 1);
     if (D.alive && flatDist(t.pos, player.pos) < 12) hurtPlayer(Math.round(t.dmg * 0.6), c, t.E.label); // 衝撃波（近くにいると痛い）
     if (MG.UI && MG.UI.cracks) MG.UI.cracks(want === 3 ? 1 : 0.7);
@@ -5742,7 +5759,7 @@
     FX.flash(c, '#ffffff', 14, 70, 0.6); FX.emit(c, { count: 300, c1: '#ffd86a', c2: '#7ad8ff', speed: 18, up: 4, life: 1.5, size: 0.6, drag: 1.5 });
     spaceBreak(c, true, 0.15); shardBurst(c, 60, '#ffe6a0', 18, 0.8, 1.5);
     st.shatterReq = true; st.shake = Math.max(st.shake, 0.9);
-    AU.secret();
+    if (AU.boss) AU.boss('victory'); else AU.secret();
     after(1.4, () => { if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('討伐', '天の魔導王を討ち取った'); });
   }
   // ======================================================================
