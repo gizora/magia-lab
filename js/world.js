@@ -5,6 +5,16 @@
   const V3 = THREE.Vector3;
   const W = (MG.World = {});
   const ARENA = 54;
+  // 第56版: 光の地図（草原）。草と地面の材質が読む絵と強さ。草原の外では強さ 0
+  const LMU = { uLM: { value: (() => { const t = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); t.needsUpdate = true; return t; })() }, uLMK: { value: 0 } };
+  function lmInject(sh, inst) {
+    sh.uniforms.uLM = LMU.uLM; sh.uniforms.uLMK = LMU.uLMK;
+    sh.vertexShader = 'varying vec2 vLMw;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      vLMw = (modelMatrix * ${inst ? 'instanceMatrix * ' : ''}vec4(transformed, 1.0)).xz;`);
+    sh.fragmentShader = 'uniform sampler2D uLM; uniform float uLMK; varying vec2 vLMw;\n' + sh.fragmentShader.replace('#include <output_fragment>', `vec3 lmC = texture2D(uLM, (vLMw + 128.0) / 256.0).rgb * uLMK;
+      outgoingLight += diffuseColor.rgb * lmC * 1.3 + lmC * 0.04;
+      #include <output_fragment>`);
+  }
 
   let scene, renderer, sky, skyMat, starsMat, moonGroup, sunGroup, mtMat, groundMat, outerMat, circleMat, hemi, dirLight, amb, decorP;
   const lamps = [], crystals = [], props = [], debris = [], pillars = [];
@@ -250,6 +260,7 @@
     heights = new Float32Array(n);
     colors = new Float32Array(n * 3).fill(1);
     groundMat = new THREE.MeshStandardMaterial({ map: inner, vertexColors: true, roughness: 0.95, metalness: 0.05 });
+    groundMat.onBeforeCompile = (sh) => lmInject(sh, false); // 第56版: 草原では光の地図で照らす
     for (let cz = 0; cz < CH; cz++) for (let cx = 0; cx < CH; cx++) {
       const mesh = new THREE.Mesh(chunkGeometry(cx, cz, false), groundMat);
       scene.add(mesh);
@@ -1849,8 +1860,8 @@
   //  - まわりは丘と森。第3段階で「天の領域」に変わる（空が星空になり、浮かぶ遺跡がせり上がり、地面に金の魔法陣。W.fieldDomain）
   // ======================================================================
   const FIELD_R = 120; W.FIELD_R = FIELD_R;
-  const FLD = { base: 0.8, baseTo: 0.8, dimNow: 0, dimTo: 0, dimT: 0, cells: [], cam: new THREE.Vector3(0, 0, 96), ruinK: 0, rifts: [], g: null, uni: null, mark: null, markTex: null, decayT: 0, upT: 0, dirty: false, ruins: [], circle: null, circleMat: null, domain: 0, domainTo: 0, portal: null, grassN: 0, flowerN: 0, motesT: 0 };
-  W.fieldInfo = () => ({ base: Math.round(FLD.base * 100) / 100, dim: Math.round(FLD.dimNow * 100) / 100, grass: FLD.grassN, flowers: FLD.flowerN, domain: Math.round(FLD.domain * 100) / 100, ruins: FLD.ruins.length, built: !!FLD.g });
+  const FLD = { lan: [], lm: null, lanPts: null, lanGlass: null, base: 0.8, baseTo: 0.8, dimNow: 0, dimTo: 0, dimT: 0, cells: [], cam: new THREE.Vector3(0, 0, 96), ruinK: 0, rifts: [], g: null, uni: null, mark: null, markTex: null, decayT: 0, upT: 0, dirty: false, ruins: [], circle: null, circleMat: null, domain: 0, domainTo: 0, portal: null, grassN: 0, flowerN: 0, motesT: 0 };
+  W.fieldInfo = () => ({ lanterns: FLD.lan.length, lit: FLD.lan.filter((q) => q.lit).length, lights: FLD.lm ? FLD.lm.lights.length : 0, base: Math.round(FLD.base * 100) / 100, dim: Math.round(FLD.dimNow * 100) / 100, grass: FLD.grassN, flowers: FLD.flowerN, domain: Math.round(FLD.domain * 100) / 100, ruins: FLD.ruins.length, built: !!FLD.g });
   const MARK_N = 256, MARK_H = 128; // 草の反応の表: 256×256 マス（1 マス 1m）。原点のまわり 256m 四方
   // まわりの丘の高さ（原っぱの中は 0）
   function hillH(x, z) {
@@ -1884,6 +1895,7 @@
         gc = mix(gc, vec3(0.72, 0.86, 1.0), clamp(vMark.g * 0.95, 0.0, 1.0));
         gc = mix(gc, gc * vec3(0.5, 0.7, 1.3) + vec3(0.0, 0.02, 0.07), uDomain * 0.75);
         diffuseColor.rgb = gc;`);
+      lmInject(sh, true); // 第56版: 灯籠や魔法陣の光で照らされる
     };
     return m;
   }
@@ -1986,8 +1998,8 @@
     // 原っぱの中の大岩（盾にできる。苔の色）
     const rockM = new THREE.MeshStandardMaterial({ color: 0x8a8a7e, roughness: 0.95, flatShading: true });
     const mossM = new THREE.MeshStandardMaterial({ color: 0x5a7a34, roughness: 1, flatShading: true });
-    [[-22, 8, 2.2], [24, 4, 2.6], [-14, -26, 2.0], [16, -24, 1.8], [-34, -6, 2.4], [33, -14, 2.0], [6, 22, 1.6], // 第53版: 広げた分の大岩
-      [-52, 40, 3.0], [48, 52, 2.6], [-70, -18, 3.4], [66, -30, 3.0], [-40, -64, 2.8], [30, -78, 3.2], [-88, 30, 2.6], [86, 10, 3.0], [-20, 70, 2.2], [22, 76, 2.4], [0, -50, 2.6], [-62, -82, 3.6], [70, -72, 2.8], [-96, -40, 3.0], [96, 46, 3.2], [40, 96, 2.0], [-44, 92, 2.4]].forEach(([x, z, r], i) => {
+    const BOULDERS = [[-22, 8, 2.2], [24, 4, 2.6], [-14, -26, 2.0], [16, -24, 1.8], [-34, -6, 2.4], [33, -14, 2.0], [6, 22, 1.6], // 第53版: 広げた分の大岩
+      [-52, 40, 3.0], [48, 52, 2.6], [-70, -18, 3.4], [66, -30, 3.0], [-40, -64, 2.8], [30, -78, 3.2], [-88, 30, 2.6], [86, 10, 3.0], [-20, 70, 2.2], [22, 76, 2.4], [0, -50, 2.6], [-62, -82, 3.6], [70, -72, 2.8], [-96, -40, 3.0], [96, 46, 3.2], [40, 96, 2.0], [-44, 92, 2.4]]; BOULDERS.forEach(([x, z, r], i) => {
       const geo = new THREE.IcosahedronGeometry(r, 1), pa = geo.attributes.position;
       for (let q = 0; q < pa.count; q++) { const k = 0.82 + prand(pa.getX(q) * 3 + i, pa.getY(q) * 3, pa.getZ(q) * 3) * 0.35; pa.setXYZ(q, pa.getX(q) * k, pa.getY(q) * k * 0.8, pa.getZ(q) * k); }
       geo.computeVertexNormals();
@@ -2075,7 +2087,120 @@
       }
       FLD.riftM = [voidM, glowM];
     }
+    lmInit(); buildLanterns(g, S, BOULDERS); // 第56版
     stash.field = { props: [], pillars: [], walls: [] };
+  }
+  // ======================================================================
+  //  第56版: 光の地図・灯籠・光の粒（公開されている「蛾とランタン」のエフェクトの考え方を参考にした。コードは使っていない）
+  //  - 光の地図: 草原を真上から見た 128×128 の絵（1 マス 2m）。灯籠・魔法陣・着弾の光を、丸いぼかしで足し描きする。
+  //    草と地面の材質がこの絵の色を読んで明るくなるので、光源を何十個も置かずに済む（重さは光源 0 個分）
+  //  - 灯籠: 草原に 42 基（内側の輪 12・つなぎ 6・外側の輪 24）。灯す・消すは W.lanternSet。火が飛び移る流れと音は game.js
+  //  - 光の粒: 点の集まりを 1 回で描く材質（灯籠の炎と、魔導王のまわりの群れ）
+  // ======================================================================
+  const LM_N = 128;
+  function glowPointsMaterial() {
+    return new THREE.ShaderMaterial({
+      uniforms: { uScale: { value: 400 }, uAlpha: { value: 1 } },
+      vertexShader: 'attribute float aSize; attribute vec3 aCol; varying vec3 vCol; uniform float uScale;\n' +
+        'void main() { vCol = aCol; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = aSize * uScale / max(0.1, -mv.z); }',
+      fragmentShader: 'uniform float uAlpha; varying vec3 vCol;\n' +
+        'void main() { float d = length(gl_PointCoord - 0.5) * 2.0; if (d > 1.0) discard; float a = (1.0 - d) * (1.0 - d) + 0.6 * (1.0 - smoothstep(0.0, 0.22, d)); gl_FragColor = vec4(vCol * a * uAlpha, 1.0); }',
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+  }
+  const pointScale = () => renderer.domElement.height / 2 / Math.tan((36 * Math.PI) / 180);
+  W.pointScale = pointScale;
+  // n 個の光の点（pos・col・size を書きかえて flush する）
+  W.makeGlowPoints = function (n) {
+    const geo = new THREE.BufferGeometry(), pos = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n);
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('aCol', new THREE.BufferAttribute(col, 3)); geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    const mat = glowPointsMaterial(), pts = new THREE.Points(geo, mat); pts.frustumCulled = false;
+    return { pts, pos, col, size, mat, flush() { geo.attributes.position.needsUpdate = true; geo.attributes.aCol.needsUpdate = true; geo.attributes.aSize.needsUpdate = true; } };
+  };
+  function lmInit() {
+    const cv = document.createElement('canvas'); cv.width = cv.height = LM_N;
+    const tex = new THREE.CanvasTexture(cv); tex.flipY = false; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+    FLD.lm = { cv, c: cv.getContext('2d'), tex, lights: [], t: 0, blank: false, draws: 0 };
+    LMU.uLM.value = tex;
+  }
+  // 光を足す。x, z: 場所 / r: 半径 m / c: 色 / k: 強さ（1 で白く飛ぶ手前）/ life: 秒 / mode: 'fade' ふわっと出て消える・'flash' 一瞬強く・'grow' だんだん強く
+  W.fieldLight = function (o) {
+    if (W.stage !== 'field' || !FLD.lm || !o) return false;
+    const col = new THREE.Color(o.c || '#ffffff'), L = FLD.lm.lights;
+    if (L.length >= 160) L.shift();
+    L.push({ x: +o.x || 0, z: +o.z || 0, r: Math.max(1, Math.min(60, +o.r || 6)), cr: col.r, cg: col.g, cb: col.b, k: o.k == null ? 1 : Math.max(0, Math.min(2, +o.k)), life: Math.max(0.05, Math.min(30, +o.life || 1)), t: 0, mode: o.mode || 'fade' });
+    return true;
+  };
+  function lmDraw(dt) {
+    const L = FLD.lm; if (!L) return;
+    for (let i = L.lights.length - 1; i >= 0; i--) { const q = L.lights[i]; q.t += dt; if (q.t >= q.life) L.lights.splice(i, 1); }
+    L.t -= dt; if (L.t > 0) return; L.t = 1 / 30; // 1 秒に 30 回まで描き直す
+    const c = L.c, lit = FLD.lan.filter((q) => q.litK > 0.01 || q.flare > 0.01);
+    c.globalCompositeOperation = 'source-over'; c.fillStyle = '#000'; c.fillRect(0, 0, LM_N, LM_N);
+    if (!L.lights.length && !lit.length) { if (!L.blank) { L.blank = true; L.tex.needsUpdate = true; } return; }
+    L.blank = false; L.draws++;
+    c.globalCompositeOperation = 'lighter';
+    const spot = (x, z, r, cr, cg, cb, a) => {
+      if (a < 0.01) return;
+      const px = (x + 128) / 2, pz = (z + 128) / 2, pr = r / 2, g = c.createRadialGradient(px, pz, 0, px, pz, pr);
+      const s = (m) => `rgb(${Math.min(255, cr * a * m * 255) | 0},${Math.min(255, cg * a * m * 255) | 0},${Math.min(255, cb * a * m * 255) | 0})`;
+      g.addColorStop(0, s(1)); g.addColorStop(0.35, s(0.5)); g.addColorStop(1, 'rgb(0,0,0)');
+      c.fillStyle = g; c.fillRect(px - pr, pz - pr, pr * 2, pr * 2);
+    };
+    lit.forEach((q) => spot(q.x, q.z, 12 + q.flare * 10, 1.0, 0.6, 0.25, q.litK * (0.6 + q.flick * 0.08) + q.flare * 0.9));
+    L.lights.forEach((q) => { const u = q.t / q.life, a = q.mode === 'flash' ? (1 - u) * (1 - u) : q.mode === 'grow' ? u * u : Math.min(1, q.t / 0.15) * (1 - u); spot(q.x, q.z, q.r, q.cr, q.cg, q.cb, a * q.k); });
+    L.tex.needsUpdate = true;
+  }
+  const LAN_OFF = new THREE.Color(0.13, 0.15, 0.22), LAN_ON = new THREE.Color(1.0, 0.8, 0.46), lanC = new THREE.Color();
+  function buildLanterns(g, S, rocks) {
+    FLD.lan = [];
+    const spots = [];
+    for (let k = 0; k < 12; k++) spots.push([30, k / 12]);
+    for (let k = 0; k < 6; k++) spots.push([52, k / 6]);
+    for (let k = 0; k < 24; k++) spots.push([74, k / 24]);
+    spots.forEach(([r0, f]) => {
+      const a = f * Math.PI * 2 + Math.PI / 12; // 内側・つなぎ・外側の灯籠が同じ向きに並ぶ（飛び移れる距離になる）
+      let r = r0, x = 0, z = 0;
+      for (let tries = 0; tries < 6; tries++) { x = Math.cos(a) * r; z = Math.sin(a) * r; if (!rocks.some(([bx, bz, br]) => Math.hypot(bx - x, bz - z) < br + 2.2)) break; r = r0 + (tries % 2 ? -1 : 1) * (Math.floor(tries / 2) + 1) * 2.5; }
+      FLD.lan.push({ x, z, y: 2.04, lit: false, litK: 0, flare: 0, flick: 0, ph: FLD.lan.length * 1.37 });
+    });
+    const n = FLD.lan.length, mt = new THREE.Matrix4();
+    const stoneM = new THREE.MeshStandardMaterial({ color: 0x8c8576, roughness: 0.9, flatShading: true });
+    const roofM = new THREE.MeshStandardMaterial({ color: 0x34343e, roughness: 0.6, metalness: 0.35, flatShading: true });
+    const glassM = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const post = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.13, 0.2, 1.7, 6).translate(0, 0.85, 0), stoneM, n);
+    const base = new THREE.InstancedMesh(new THREE.BoxGeometry(0.56, 0.22, 0.56).translate(0, 0.11, 0), stoneM, n);
+    const frame = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.08, 0.5).translate(0, 1.74, 0), roofM, n);
+    const roof = new THREE.InstancedMesh(new THREE.ConeGeometry(0.5, 0.44, 4).rotateY(Math.PI / 4).translate(0, 2.5, 0), roofM, n);
+    const glass = new THREE.InstancedMesh(new THREE.BoxGeometry(0.38, 0.52, 0.38).translate(0, 2.04, 0), glassM, n);
+    FLD.lan.forEach((L, i) => { mt.makeRotationY(i * 0.7).setPosition(L.x, hillH(L.x, L.z), L.z); [post, base, frame, roof, glass].forEach((m) => m.setMatrixAt(i, mt)); glass.setColorAt(i, LAN_OFF); addSolid(S, L.x, L.z, 0.3, 0.3, 2.7); });
+    [post, base, frame, roof, glass].forEach((m) => { m.instanceMatrix.needsUpdate = true; m.frustumCulled = false; g.add(m); });
+    glass.instanceColor.needsUpdate = true; FLD.lanGlass = glass;
+    FLD.lanPts = W.makeGlowPoints(n); g.add(FLD.lanPts.pts);
+    FLD.lan.forEach((L, i) => FLD.lanPts.pos.set([L.x, L.y, L.z], i * 3));
+    FLD.lanPts.flush();
+  }
+  W.fieldLightAt = (x, z) => { if (!FLD.lm) return null; const d = FLD.lm.c.getImageData(Math.max(0, Math.min(LM_N - 1, Math.floor((x + 128) / 2))), Math.max(0, Math.min(LM_N - 1, Math.floor((z + 128) / 2))), 1, 1).data; return [d[0], d[1], d[2]]; }; // 動作確認用
+  W.lanterns = () => FLD.lan.map((L) => ({ x: L.x, y: L.y, z: L.z, lit: L.lit }));
+  // 灯す・消す（変わったときだけ true）。flare: 灯った瞬間に強く光る量
+  W.lanternSet = function (i, on, flare) {
+    const L = FLD.lan[i]; if (!L || L.lit === !!on) return false;
+    L.lit = !!on; if (on) L.flare = flare == null ? 1 : Math.max(0, Math.min(2, flare));
+    return true;
+  };
+  function updateLanterns(dt) {
+    const P = FLD.lanPts; if (!P) return;
+    const tm = FLD.uni.uTime.value;
+    FLD.lan.forEach((L, i) => {
+      L.litK += ((L.lit ? 1 : 0) - L.litK) * Math.min(1, dt * (L.lit ? 6 : 2.5));
+      L.flare = Math.max(0, L.flare - dt * 1.6);
+      L.flick = Math.sin(tm * 11 + L.ph) * 0.5 + Math.sin(tm * 23.7 + L.ph * 2) * 0.5;
+      const k = Math.min(1.4, L.litK * (0.92 + L.flick * 0.08) + L.flare);
+      P.size[i] = L.litK * (1.5 + L.flick * 0.12) + L.flare * 3.2;
+      P.col[i * 3] = Math.min(1, k); P.col[i * 3 + 1] = 0.6 * Math.min(1, k); P.col[i * 3 + 2] = 0.26 * Math.min(1, k);
+      lanC.copy(LAN_OFF).lerp(LAN_ON, Math.min(1, k)); FLD.lanGlass.setColorAt(i, lanC);
+    });
+    FLD.lanGlass.instanceColor.needsUpdate = true; P.mat.uniforms.uScale.value = pointScale(); P.flush();
   }
   // 第53版: ひび割れの模様（thick: 黒い裂け目用の太い線 / そうでなければ光るふち用の細い線）。中心から枝分かれして広がる
   const crackCache = {};
@@ -2126,6 +2251,7 @@
     if (!FLD.g) buildField();
     FLD.mark.fill(0); FLD.dirty = true; FLD.domain = FLD.domainTo = 0; FLD.base = FLD.baseTo = 0.8; FLD.dimNow = FLD.dimTo = FLD.dimT = 0;
     FLD.ruins.forEach((r) => { r.o.position.y = -30; r.o.visible = false; }); FLD.ruinK = 0;
+    FLD.lan.forEach((L) => { L.lit = false; L.litK = 0; L.flare = 0; }); if (FLD.lm) { FLD.lm.lights.length = 0; FLD.lm.blank = false; } // 第56版: 灯籠はすべて消えた状態から
     const start = { x: 0, z: 96 }, portal = { x: 0, z: 104.5 };
     W.dun = { field: true, doors: [], signs: [], data, start, portal, stairs: { x: 0, z: -999 }, stairsOpen: false, stairsParts: [], area: 0, theme: null };
     if (W.stage === 'field') { solids = stageSolids.field; applyTime(timeK); }
@@ -2133,6 +2259,7 @@
   };
   function updateField(dt) {
     FLD.uni.uTime.value += dt; FLD.uni.uCam.value.copy(FLD.cam);
+    updateLanterns(dt); lmDraw(dt); // 第56版
     // 反応の跡は少しずつ元に戻る（焦げは約 1 分、凍りは約 30 秒、なびきは約 8 秒）
     FLD.decayT -= dt;
     if (FLD.decayT <= 0) {
@@ -2187,6 +2314,7 @@
     else if (name === 'field' && !decor.field) { buildField(); unstashStage('field'); }
     else unstashStage(name);
     // 第52版: 草原は昼から始まる（第3段階で星空へ）。出るときは、選んでいた昼・夜に戻す
+    LMU.uLMK.value = name === 'field' ? 1 : 0; // 第56版: 光の地図は草原だけ
     if (name === 'field') { FLD.domain = FLD.domainTo = 0; FLD.base = FLD.baseTo = 0.8; FLD.dimNow = FLD.dimT = 0; timeK = timeTarget = 0.8; } // 第54版: 草原は暗い夕暮れから始まる
     else if (fromField) { timeTarget = W.mode === 'day' ? 0 : 1; timeK = timeTarget; }
     solids = stageSolids[name] || [];

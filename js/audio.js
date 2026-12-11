@@ -538,6 +538,14 @@
         noise({ type: 'bandpass', f0: 700 * r, f1: 300, q: 0.8, dur: 0.12, vol: 0.09 * k, attack: 0.02, dest: d });
       }
     },
+    // 第56版: 灯籠が灯る音。i 番目に灯るほど 1 音ずつ上がる（五音の音階、3 オクターブで一巡）。ふわっと火がつく音も重ねる
+    lantern(i, ap) {
+      if (!ready() || !throttle('lantern', 25)) return;
+      const S = [0, 2, 4, 7, 9], n = Math.max(0, i | 0) % 15, f = 392 * Math.pow(2, (12 * Math.floor(n / 5) + S[n % 5]) / 12), d = bus(ap, 0.55);
+      tone({ f0: f, dur: 1.1, vol: 0.13, dest: d }); tone({ type: 'triangle', f0: f * 2, dur: 0.5, vol: 0.035, delay: 0.012, dest: d });
+      noise({ brown: true, type: 'lowpass', f0: 900, f1: 250, dur: 0.28, vol: 0.2, attack: 0.02, dest: d });
+    },
+    lanternOut(ap) { if (!ready() || !throttle('lanternOut', 60)) return; const d = bus(ap, 0.3); tone({ f0: 330, f1: 140, dur: 0.3, vol: 0.06, dest: d }); noise({ type: 'highpass', f0: 2600, f1: 700, dur: 0.35, vol: 0.12, dest: d }); },
     crit() { if (!ready()) return; tone({ f0: 1800, f1: 2600, dur: 0.18, vol: 0.12, rev: 0.4 }); tone({ f0: 2700, dur: 0.25, vol: 0.06, delay: 0.05, rev: 0.4 }); },
     destroy(ap) {
       if (!ready() || !throttle('destroy', 60)) return;
