@@ -4578,7 +4578,6 @@
     D.cp = null; D.fieldWon = false; D.fieldT0 = st.time;
     st.spot = null; if (MG.UI && MG.UI.onSpot) MG.UI.onSpot(null);
     if (MG.UI && MG.UI.onFloor) MG.UI.onFloor(D.floor, true);
-    after(1.0, () => { if (D.on && D.field && !D.fieldGo && MG.UI && MG.UI.toast) MG.UI.toast('静かな夜の草原。前へ進むと、空から天の魔導王が降りてくる（灯籠は魔法を当てると灯る）', 5200); });
     AU.respawn();
     return true;
   }
@@ -5564,8 +5563,8 @@
     if (!SWM.g) return;
     const t = on ? targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord') : null;
     if (t) SWM.anchor.copy(t.center);
-    if (SWM.modeT > 0) { SWM.modeT -= dt; if (SWM.modeT <= 0) SWM.mode = t ? 'orbit' : 'moth'; }
-    SWM.alpha += ((on && (t || D.fieldWon) ? 1 : 0) - SWM.alpha) * Math.min(1, dt * 1.5);
+    if (SWM.modeT > 0) { SWM.modeT -= dt; if (SWM.modeT <= 0) SWM.mode = 'orbit'; }
+    SWM.alpha += ((on && t ? 1 : 0) - SWM.alpha) * Math.min(1, dt * 1.5); // 第58版: 討伐したら群れははじけて消える（そのあと蛾の演出はしない）
     SWM.g.pts.visible = SWM.alpha > 0.01;
     if (!SWM.g.pts.visible) return;
     const L = W.lanterns ? W.lanterns() : [], A = SWM.anchor, near = [];
@@ -5734,9 +5733,10 @@
   function skyVictory(t) {
     D.fieldWon = true;
     clearSky();
-    skyTimeline(t, 'victory', [ // 第56版: 群れがはじけ、灯籠が端から端まで次々に灯る。群れは灯籠に寄っていく
+    skyTimeline(t, 'victory', [ // 第56版: 群れがはじけ、灯籠が端から端まで次々に灯る。第58版: そのあと夜が明ける（朝焼け）
       [0, '着弾', () => { swarmMode('burst', 1.6); W.fieldLight({ x: t.pos.x, z: t.pos.z, r: 60, c: '#ffffff', k: 1, life: 1.4, mode: 'flash' }); }],
-      [1.6, '余韻', () => { let best = 0, bd = 1e9; W.lanterns().forEach((q, i) => { const d = Math.hypot(q.x - t.pos.x, q.z - t.pos.z); if (d < bd) { bd = d; best = i; } }); lanternChain(best, 'win'); swarmMode('moth'); }],
+      [1.6, '余韻', () => { let best = 0, bd = 1e9; W.lanterns().forEach((q, i) => { const d = Math.hypot(q.x - t.pos.x, q.z - t.pos.z); if (d < bd) { bd = d; best = i; } }); lanternChain(best, 'win'); }],
+      [3.2, '夜明け', () => { if (W.fieldDomain) W.fieldDomain(0); if (W.fieldDawn) W.fieldDawn(12); if (W.fieldMark) W.fieldMark(new V3(0, 0, 0), 14, 'heal', 1); if (MG.UI && MG.UI.toast) MG.UI.toast('夜が明けていく。南の帰還の門から村へ帰れます', 4200); }],
     ]);
     const c = t.center.clone();
     FX.flash(c, '#ffffff', 14, 70, 0.6); FX.emit(c, { count: 300, c1: '#ffd86a', c2: '#7ad8ff', speed: 18, up: 4, life: 1.5, size: 0.6, drag: 1.5 });
@@ -5744,7 +5744,6 @@
     st.shatterReq = true; st.shake = Math.max(st.shake, 0.9);
     AU.secret();
     after(1.4, () => { if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('討伐', '天の魔導王を討ち取った'); });
-    after(3.2, () => { if (W.fieldBase) W.fieldBase(0.05); if (W.fieldDomain) W.fieldDomain(0); if (W.fieldMark) W.fieldMark(new V3(0, 0, 0), 14, 'heal', 1); if (MG.UI && MG.UI.toast) MG.UI.toast('空が晴れた。南の帰還の門から村へ帰れます', 4200); });
   }
   // ======================================================================
   //  第43版: 守護者の部屋の結界と、入ったら背後で閉まる扉

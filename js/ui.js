@@ -1338,7 +1338,7 @@
       if (G.dun.field) { // 第52版: 草原
         $('dun-floor').textContent = '草原・天の魔導王'; $('dun-floor').classList.add('boss'); fitFloorLabel($('dun-floor'));
         $('dun-down').hidden = true;
-        toast('草原: 天の魔導王が空から降りてくる。倒しても何も手に入らず、倒れても何も失わない。南の門から村へ帰れる', 5200);
+        toast('草原: ここでは倒しても何も手に入らず、倒れても何も失わない。南の門から村へ帰れる', 5200);
         return;
       }
       const area = MG.RPG.areaOf ? MG.RPG.areaOf(fl).name : '';

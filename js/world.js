@@ -87,6 +87,12 @@
       hemi.intensity *= dk; dirLight.intensity *= dk * 0.85; amb.intensity *= dk;
       renderer.toneMappingExposure *= (0.92 - FLD.dimNow * 0.3) + (1 - FLD.base) * 0.15;
       scene.fog.color.multiplyScalar(0.75 * (1 - FLD.dimNow * 0.6));
+      if (FLD.dawnK > 0) { // 第58版: 朝焼けの光（低い太陽からの橙の光）
+        const dw = FLD.dawnK;
+        hemi.color.lerp(DAWN.sky, dw * 0.6); dirLight.color.lerp(DAWN.sun, dw * 0.85); dirLight.intensity *= 1 + dw * 0.7;
+        dirLight.position.copy(FLD.dawnSun).setY(Math.max(0.18, FLD.dawnSun.y)).normalize().multiplyScalar(50);
+        scene.fog.color.lerp(DAWN.fog, dw * 0.75); renderer.toneMappingExposure *= 1 + dw * 0.12;
+      }
     }
     circleMat.opacity = L(a.circle, b.circle);
   }
@@ -105,9 +111,9 @@
     skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: { uTop: { value: new THREE.Color() }, uMid: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uSun: { value: 0 }, uSunDir: { value: SUN_POS.clone().normalize() },
-        uTexA: { value: null }, uTexB: { value: null }, uHasTex: { value: 0 }, uK: { value: 1 }, uBelow: { value: 0.1 }, uRot: { value: 0 } },
+        uTexA: { value: null }, uTexB: { value: null }, uHasTex: { value: 0 }, uK: { value: 1 }, uBelow: { value: 0.1 }, uRot: { value: 0 }, uDawn: { value: 0 }, uDawnSun: { value: new THREE.Vector3(1, 0, 0) } },
       vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 uTop, uMid, uHor, uSunDir; uniform float uSun, uHasTex, uK, uBelow, uRot; uniform sampler2D uTexA, uTexB; varying vec3 vP;
+      fragmentShader: `uniform vec3 uTop, uMid, uHor, uSunDir, uDawnSun; uniform float uSun, uHasTex, uK, uBelow, uRot, uDawn; uniform sampler2D uTexA, uTexB; varying vec3 vP;
         void main(){
           float h = vP.y;
           vec3 c = mix(uHor, uMid, smoothstep(0.0, 0.22, h));
@@ -122,6 +128,15 @@
             vec3 tc = mix(texture2D(uTexA, uv).rgb, texture2D(uTexB, uv).rgb, uK);
             tc = mix(tc, uHor * 0.55, smoothstep(-0.02, -0.1, h));
             c = tc;
+          }
+          if (uDawn > 0.0) { // 第58版: 朝焼け（草原の討伐のあと）。地平線が赤く染まり、東から太陽が昇る
+            vec3 hz = normalize(vec3(vP.x, 0.0001, vP.z)), sh = normalize(vec3(uDawnSun.x, 0.0001, uDawnSun.z));
+            float toward = pow(max(dot(hz, sh), 0.0), 2.5), band = 1.0 - smoothstep(0.0, 0.5, abs(h - 0.03));
+            vec3 warm = mix(vec3(1.0, 0.36, 0.2), vec3(1.0, 0.72, 0.38), smoothstep(-0.02, 0.35, h));
+            c = mix(c, c * vec3(1.12, 0.78, 0.8) + warm * 0.12, uDawn * 0.7);
+            c += warm * band * (0.25 + 0.9 * toward) * uDawn;
+            float sd = max(dot(vP, uDawnSun), 0.0);
+            c += uDawn * (vec3(1.0, 0.62, 0.3) * pow(sd, 40.0) * 0.9);
           }
           float s = max(dot(vP, uSunDir), 0.0);
           c += uSun * (vec3(1.0, 0.9, 0.7) * pow(s, 24.0) * 0.6 + vec3(1.0, 0.95, 0.85) * pow(s, 300.0));
@@ -1860,8 +1875,9 @@
   //  - まわりは丘と森。第3段階で「天の領域」に変わる（空が星空になり、浮かぶ遺跡がせり上がり、地面に金の魔法陣。W.fieldDomain）
   // ======================================================================
   const FIELD_R = 120; W.FIELD_R = FIELD_R;
-  const FLD = { lan: [], lm: null, lanPts: null, lanGlass: null, base: 0.8, baseTo: 0.8, dimNow: 0, dimTo: 0, dimT: 0, cells: [], cam: new THREE.Vector3(0, 0, 96), ruinK: 0, rifts: [], g: null, uni: null, mark: null, markTex: null, decayT: 0, upT: 0, dirty: false, ruins: [], circle: null, circleMat: null, domain: 0, domainTo: 0, portal: null, grassN: 0, flowerN: 0, motesT: 0 };
-  W.fieldInfo = () => ({ lanterns: FLD.lan.length, lit: FLD.lan.filter((q) => q.lit).length, lights: FLD.lm ? FLD.lm.lights.length : 0, base: Math.round(FLD.base * 100) / 100, dim: Math.round(FLD.dimNow * 100) / 100, grass: FLD.grassN, flowers: FLD.flowerN, domain: Math.round(FLD.domain * 100) / 100, ruins: FLD.ruins.length, built: !!FLD.g });
+  const DAWN = { sky: new THREE.Color('#ffb48a'), sun: new THREE.Color('#ff9a50'), fog: new THREE.Color('#d9826a') };
+  const FLD = { dawnK: 0, dawnT: 0, dawnDur: 0, dawnSun: new THREE.Vector3(0.545, -0.07, -0.838).normalize(), lan: [], lm: null, lanPts: null, lanGlass: null, base: 0.8, baseTo: 0.8, dimNow: 0, dimTo: 0, dimT: 0, cells: [], cam: new THREE.Vector3(0, 0, 96), ruinK: 0, rifts: [], g: null, uni: null, mark: null, markTex: null, decayT: 0, upT: 0, dirty: false, ruins: [], circle: null, circleMat: null, domain: 0, domainTo: 0, portal: null, grassN: 0, flowerN: 0, motesT: 0 };
+  W.fieldInfo = () => ({ dawn: Math.round(FLD.dawnK * 100) / 100, sunY: Math.round(FLD.dawnSun.y * 100) / 100, lanterns: FLD.lan.length, lit: FLD.lan.filter((q) => q.lit).length, lights: FLD.lm ? FLD.lm.lights.length : 0, base: Math.round(FLD.base * 100) / 100, dim: Math.round(FLD.dimNow * 100) / 100, grass: FLD.grassN, flowers: FLD.flowerN, domain: Math.round(FLD.domain * 100) / 100, ruins: FLD.ruins.length, built: !!FLD.g });
   const MARK_N = 256, MARK_H = 128; // 草の反応の表: 256×256 マス（1 マス 1m）。原点のまわり 256m 四方
   // まわりの丘の高さ（原っぱの中は 0）
   function hillH(x, z) {
@@ -2246,6 +2262,11 @@
   // 天の領域（第3段階）: 0 = ふつうの草原 → 1 = 星空と浮かぶ遺跡
   // 第54版: 大技をためている間、まわりを暗くする（k: 0〜1、dur 秒）／空の明るさの土台（0.8 = 暗い夕暮れ、0 = 昼。倒したあとに晴れる）
   W.fieldDim = function (k, dur) { k = Math.max(0, Math.min(1, +k || 0)); FLD.dimTo = FLD.dimT > 0 ? Math.max(FLD.dimTo, k) : k; FLD.dimT = Math.max(FLD.dimT, +dur || 0); };
+  // 第58版: 夜明け（dur 秒）。空の明るさの土台を夜から昼へ動かしながら、途中を朝焼けの色にし、東から太陽を昇らせる
+  const SUN_N = SUN_POS.clone().normalize();
+  function dawnOff() { FLD.dawnK = FLD.dawnT = FLD.dawnDur = 0; skyMat.uniforms.uDawn.value = 0; sunGroup.quaternion.identity(); skyMat.uniforms.uSunDir.value.copy(SUN_N); }
+  W.fieldDawnOff = dawnOff;
+  W.fieldDawn = function (dur) { FLD.dawnDur = Math.max(1, +dur || 12); FLD.dawnT = 0; };
   W.fieldBase = function (b) { FLD.baseTo = Math.max(0, Math.min(1, +b || 0)); };
   W.fieldDomain = function (k, instant) { FLD.domainTo = Math.max(0, Math.min(1, k)); if (instant) FLD.domain = FLD.domainTo; };
   // 草原を戦いの最初の状態にする（反応の跡を消す・遺跡を沈める）。帰還の門と始まりの場所を返す
@@ -2253,6 +2274,7 @@
     if (!FLD.g) buildField();
     FLD.mark.fill(0); FLD.dirty = true; FLD.domain = FLD.domainTo = 0; FLD.base = FLD.baseTo = 0.8; FLD.dimNow = FLD.dimTo = FLD.dimT = 0;
     FLD.ruins.forEach((r) => { r.o.position.y = -30; r.o.visible = false; }); FLD.ruinK = 0;
+    dawnOff(); // 第58版
     FLD.lan.forEach((L) => { L.lit = false; L.litK = 0; L.flare = 0; }); if (FLD.lm) { FLD.lm.lights.length = 0; FLD.lm.blank = false; } // 第56版: 灯籠はすべて消えた状態から
     const start = { x: 0, z: 96 }, portal = { x: 0, z: 104.5 };
     W.dun = { field: true, doors: [], signs: [], data, start, portal, stairs: { x: 0, z: -999 }, stairsOpen: false, stairsParts: [], area: 0, theme: null };
@@ -2278,6 +2300,16 @@
     FLD.dimT -= dt; const dWant = FLD.dimT > 0 ? FLD.dimTo : 0, d0 = FLD.dimNow, b0 = FLD.base;
     FLD.dimNow += (dWant - FLD.dimNow) * Math.min(1, dt * (dWant > FLD.dimNow ? 3 : 1.2));
     FLD.base += Math.sign(FLD.baseTo - FLD.base) * Math.min(Math.abs(FLD.baseTo - FLD.base), dt / 3);
+    if (FLD.dawnDur > 0) { // 第58版: 夜明け
+      FLD.dawnT += dt; const p = Math.min(1, FLD.dawnT / FLD.dawnDur), e = p * p * (3 - 2 * p);
+      FLD.base = FLD.baseTo = 0.8 - 0.75 * e;
+      FLD.dawnK = p < 0.3 ? p / 0.3 : p < 0.7 ? 1 : Math.max(0, 1 - (p - 0.7) / 0.3);
+      FLD.dawnSun.set(0.545, -0.07 + 0.59 * e, -0.838).normalize(); // 昼の太陽（SUN_POS）の方角の地平線から昇る
+      skyMat.uniforms.uDawn.value = FLD.dawnK; skyMat.uniforms.uDawnSun.value.copy(FLD.dawnSun);
+      // 太陽の円盤と光の向きも朝日に合わせて動かす（昇りきると、いつもの昼の太陽の位置に重なる）
+      sunGroup.quaternion.setFromUnitVectors(SUN_N, FLD.dawnSun); skyMat.uniforms.uSunDir.value.copy(FLD.dawnSun);
+      if (p >= 1) { FLD.dawnDur = 0; FLD.dawnK = 0; dawnOff(); }
+    }
     const tk = FLD.base + (1 - FLD.base) * k;
     if (Math.abs(timeK - tk) > 1e-4 || Math.abs(d0 - FLD.dimNow) > 1e-4 || b0 !== FLD.base) { timeK = timeTarget = tk; applyTime(tk); }
     // 遠い草のかたまりは描かない（第53版: 広げたので、近くの約 60 かたまりだけ）
@@ -2317,6 +2349,7 @@
     else unstashStage(name);
     // 第52版: 草原は昼から始まる（第3段階で星空へ）。出るときは、選んでいた昼・夜に戻す
     LMU.uLMK.value = name === 'field' ? 1 : 0; // 第56版: 光の地図は草原だけ
+    if (name !== 'field' && (FLD.dawnK > 0 || FLD.dawnDur > 0)) W.fieldDawnOff(); // 第58版: 朝焼けは草原だけ
     if (name === 'field') { FLD.domain = FLD.domainTo = 0; FLD.base = FLD.baseTo = 0.8; FLD.dimNow = FLD.dimT = 0; timeK = timeTarget = 0.8; } // 第54版: 草原は暗い夕暮れから始まる
     else if (fromField) { timeTarget = W.mode === 'day' ? 0 : 1; timeK = timeTarget; }
     solids = stageSolids[name] || [];
