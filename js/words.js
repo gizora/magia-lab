@@ -187,6 +187,9 @@
     // ---- 第25版で追加 ----
     { id: 'blades', seq: ['reduction', 'crystallization', 'decomposition', 'acceleration'], kanji: '千刃の門', kana: 'サウザンド・ゲート', elem: 'metal', cost: 85, pvp: 0.35,
       desc: '鉱石から金属を取り出し（還元）、刃の形にそろえ（結晶）、いくつにも分け（分解）、撃ち出す（加速）。背後から左右の空中に 14 の魔法陣を開き、剣・槍・斧を 2.6 秒のあいだ雨のように撃ち続ける。外れた刃は地面や壁に突き刺さる。', hint: '門が開くたび、鋼の雨が降る（4語）' },
+    // ---- 第57版で追加 ----
+    { id: 'moths', seq: ['luminescence', 'lift', 'diffusion'], kanji: '灯蛾乱舞', kana: 'ランタン・モス', elem: 'light', cost: 60, pvp: 0.45,
+      desc: '夜の虫が灯りに集まるのは、光に向かって飛ぶ性質（走光性）があるから。光る蛾の群れを放つ。多くの蛾は狙った場所の近くの敵にまとわりついて 8 秒のあいだ削り、残りは自分のまわりを回って、受けるダメージを 8 回まで約半分にする。草原では、消えた灯籠へ飛んでいって灯す。', hint: '光を灯し、羽ばたいて、群れで広がる（3語）' },
   ];
   MG.SECRET_OLD_SEQ = { supernova: ['compression', 'expansion', 'combustion'] }; // 第41版で並びを変えた隠し魔法の、前の並び
   MG.SECRET_PVP = {};

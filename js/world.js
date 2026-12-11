@@ -2181,6 +2181,8 @@
     FLD.lanPts.flush();
   }
   W.fieldLightAt = (x, z) => { if (!FLD.lm) return null; const d = FLD.lm.c.getImageData(Math.max(0, Math.min(LM_N - 1, Math.floor((x + 128) / 2))), Math.max(0, Math.min(LM_N - 1, Math.floor((z + 128) / 2))), 1, 1).data; return [d[0], d[1], d[2]]; }; // 動作確認用
+  // 第57版: 灯った灯籠の光がどれだけ届いているか（0〜1）。x, z: 場所 / r: その場所の広がり（輪の半径）
+  W.lanternLightAt = function (x, z, r) { let k = 0; for (const L of FLD.lan) { if (L.litK < 0.01) continue; const d = Math.max(0, Math.hypot(L.x - x, L.z - z) - (r || 0)); k = Math.max(k, L.litK * Math.max(0, 1 - d / 12)); } return k; };
   W.lanterns = () => FLD.lan.map((L) => ({ x: L.x, y: L.y, z: L.z, lit: L.lit }));
   // 灯す・消す（変わったときだけ true）。flare: 灯った瞬間に強く光る量
   W.lanternSet = function (i, on, flare) {

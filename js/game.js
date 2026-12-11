@@ -1344,6 +1344,7 @@
   // 受けるダメージ: 守護で半分、障壁で吸い取る。戻り値は HP から引く分
   function absorb(d) {
     if (SUP.guardT > 0) d *= 0.5;
+    if (MOTH.shield > 0 && MOTH.until > st.time && d > 0) { MOTH.shield--; d *= 0.5; MOTH.blocked++; popup(ahead(2.2, 0.3), '灯蛾の盾', 'ward'); } // 第57版: 灯蛾乱舞の盾の蛾（8 回まで約半分）
     // 大盾は、撃った人が自分の前にいるときだけ吸い取る
     if (SUP.shield > 0 && d > 0 && (SUP.shieldShape !== 'front' || fromFront())) {
       const a = Math.min(SUP.shield, d);
@@ -2427,6 +2428,7 @@
     return true;
   }
   // 隠し魔法の当たり方をそろえる（並べたことばの効果は乗せない）
+  const MOTH = { shield: 0, until: 0, blocked: 0 }; // 第57版: 灯蛾乱舞の盾（自分の分だけ）
   const cleanSpec = (spec, o) => Object.assign({}, spec, { burn: 0, freeze: 0, corrode: 0, knock: 0, rewind: 0, pulses: 0, pull: 0, chainHit: 0, split: 0, crit: 0, drain: 0 }, o || {});
   // 木や鳥など、いくつもの部品でできた物を片づける（光の玉の材質は色ごとに共有しているので消さない）
   function disposeObj(o) {
@@ -3273,6 +3275,73 @@
         return true;
       }, [bird.g]);
     },
+    // 第57版: 灯蛾乱舞。光る蛾の群れを放つ（「蛾とランタン」の群れの考え方。コードは使っていない）
+    //  蛾は 1 匹ずつ役目を持ち、その場所へ向かう: 盾（自分のまわりを回る。受けるダメージを 8 回まで約半分にする）／ まとわりつく（狙った場所の近くの敵を 8 秒削る）／ 灯す（草原で敵がいなければ、消えた灯籠へ飛んでいって灯す）
+    moths(spec, aim) {
+      const c0 = casterPos().clone(), rem = !!CTX, caster = CTX ? CTX.casterT : null;
+      const goal = groundPointOf(aim, 30); goal.y = W.heightAt(goal.x, goal.z) + 1.4;
+      const N = 260, NS = 70, DUR = 9, S = cleanSpec(spec, {});
+      const G = W.makeGlowPoints(N); scene.add(G.pts);
+      const P = G.pos, V = new Float32Array(N * 3), ph = new Float32Array(N), tgt = new Array(N).fill(null), gone = new Uint8Array(N);
+      const f = aim.dir.clone().normalize();
+      for (let i = 0; i < N; i++) {
+        ph[i] = Math.random() * 6.283;
+        P.set([c0.x + f.x * 0.8 + rand(-0.3, 0.3), c0.y + 1.3 + rand(-0.3, 0.3), c0.z + f.z * 0.8 + rand(-0.3, 0.3)], i * 3);
+        const s = rand(8, 20); V.set([f.x * s + rand(-5, 5), f.y * s + rand(-1, 5), f.z * s + rand(-5, 5)], i * 3);
+      }
+      const center = () => (rem ? (caster && caster.alive ? caster.center : new V3(c0.x, c0.y + 1.1, c0.z)) : new V3(player.pos.x, player.pos.y + 1.1, player.pos.z));
+      if (!rem) { MOTH.shield = 8; MOTH.until = st.time + DUR; }
+      let foes = [], reT = 0, tickT = 0.5, t = 0, lantern = -1;
+      const pick = () => {
+        foes = targets.filter((tg) => tg.alive && tg !== spec.casterT && !friendly(tg, spec) && !tg.isProp && Math.hypot(tg.center.x - goal.x, tg.center.z - goal.z) < 30)
+          .sort((a, b) => Math.hypot(a.center.x - goal.x, a.center.z - goal.z) - Math.hypot(b.center.x - goal.x, b.center.z - goal.z)).slice(0, 6);
+        for (let i = NS; i < N; i++) tgt[i] = foes.length ? foes[i % foes.length] : null;
+        lantern = -1;
+        if (!foes.length && W.stage === 'field' && W.lanterns) { let bd = 30; W.lanterns().forEach((q, j) => { const d = Math.hypot(q.x - goal.x, q.z - goal.z); if (!q.lit && d < bd) { bd = d; lantern = j; } }); }
+      };
+      pick();
+      AU.cast('light'); AU.playSample('converge', { vol: 0.35, rate: 1.4 });
+      FX.flash(new V3(c0.x, c0.y + 1.3, c0.z).addScaledVector(f, 1), '#ffe0a0', 4, 10, 0.25);
+      special((dt) => {
+        t += dt; reT -= dt; tickT -= dt;
+        if (reT <= 0) { reT = 0.6; pick(); }
+        const cc = center(), end = t > DUR - 0.8, fade = end ? Math.max(0, (DUR - t) / 0.8) : Math.min(1, t / 0.25);
+        const shieldN = rem ? NS : Math.round((NS * Math.max(0, MOTH.shield)) / 8);
+        const L = lantern >= 0 ? W.lanterns()[lantern] : null;
+        let atLantern = 0;
+        for (let i = 0; i < N; i++) {
+          const j = i * 3, a = ph[i] + t * (i % 2 ? 2.6 : -2.6);
+          let tx = P[j], ty = P[j + 1], tz = P[j + 2], k = 0, dmp = 1.5;
+          if (i < NS && i >= shieldN && !gone[i]) { gone[i] = 1; V[j] += rand(-8, 8); V[j + 1] += rand(2, 7); V[j + 2] += rand(-8, 8); } // 盾が 1 回防ぐごとに、何匹か散っていく
+          if (end || gone[i]) { V[j + 1] += 3 * dt; dmp = 0.8; }
+          else if (i < NS) { const r = 1.25 + (i % 5) * 0.17; tx = cc.x + Math.cos(a) * r; tz = cc.z + Math.sin(a) * r; ty = cc.y - 0.7 + ((i * 7) % 10) * 0.19 + Math.sin(t * 3 + ph[i]) * 0.15; k = 16; dmp = 5; }
+          else if (tgt[i] && tgt[i].alive) { const tg = tgt[i], r = tg.r + 0.45 + (i % 4) * 0.22, b = ph[i] + t * 4.5; tx = tg.center.x + Math.cos(b) * r; tz = tg.center.z + Math.sin(b) * r; ty = tg.center.y + Math.sin(ph[i] * 3 + t * 4) * Math.max(0.5, tg.r * 0.8); k = 8; dmp = 2.6; }
+          else if (L) { const b = ph[i] + t * 3; tx = L.x + Math.cos(b) * 0.8; ty = L.y + Math.sin(b * 1.7) * 0.4; tz = L.z + Math.sin(b) * 0.8; k = 5; dmp = 2.2; if (Math.hypot(P[j] - L.x, P[j + 2] - L.z) < 1.5) atLantern++; }
+          else { const r = 1.5 + (i % 7) * 0.35, b = ph[i] + t * 2; tx = goal.x + Math.cos(b) * r; tz = goal.z + Math.sin(b) * r; ty = goal.y + Math.sin(b * 1.3) * 0.8; k = 4; dmp = 2; }
+          V[j] += ((tx - P[j]) * k - V[j] * dmp) * dt; V[j + 1] += ((ty - P[j + 1]) * k - V[j + 1] * dmp) * dt; V[j + 2] += ((tz - P[j + 2]) * k - V[j + 2] * dmp) * dt;
+          P[j] += V[j] * dt; P[j + 1] += V[j + 1] * dt; P[j + 2] += V[j + 2] * dt;
+          const fl = Math.abs(Math.sin(t * 28 + ph[i] * 7)), al = fade * (gone[i] ? Math.max(0, 1 - V[j + 1] * 0.05) : 1); // 羽ばたき（大きさがちらつく）
+          G.size[i] = (0.14 + 0.13 * fl) * (i < NS ? 1.1 : 1);
+          if (i % 3 === 0) { G.col[j] = 0.85 * al; G.col[j + 1] = 1.0 * al; G.col[j + 2] = 0.75 * al; } else { G.col[j] = 1.0 * al; G.col[j + 1] = 0.82 * al; G.col[j + 2] = 0.5 * al; }
+        }
+        // 灯籠に十分集まったら、灯す（自分の魔法のときだけ。仲間の画面には 'lan' で届く）
+        if (L && !rem && atLantern > 20) { lanternHit(new V3(L.x, L.y, L.z), 1, spec); lantern = -1; reT = 0; }
+        // まとわりついた蛾の数に合わせて、0.5 秒ごとに削る
+        if (tickT <= 0 && !end) {
+          tickT = 0.5;
+          foes.forEach((tg) => {
+            if (!tg.alive) return;
+            let n = 0; for (let i = NS; i < N; i++) if (tgt[i] === tg && Math.hypot(P[i * 3] - tg.center.x, P[i * 3 + 1] - tg.center.y, P[i * 3 + 2] - tg.center.z) < tg.r + 1.8) n++;
+            if (n < 4) return;
+            hitTarget(tg, 5 + 7 * Math.min(1, n / 30), S, { noCrit: true });
+            if (Math.random() < 0.5) FX.emit(tg.center, { count: 6, c1: '#ffe0a0', c2: '#fff6d0', speed: 2, life: 0.4, size: 0.25 });
+          });
+        }
+        G.mat.uniforms.uScale.value = W.pointScale(); G.flush();
+        if (t >= DUR) { scene.remove(G.pts); G.pts.geometry.dispose(); G.mat.dispose(); if (!rem && MOTH.until <= st.time + 0.05) MOTH.shield = 0; return false; }
+        return true;
+      }, [G.pts]);
+    },
     // 時間遅延: 狙った場所に半径 10m の時の球を 8 秒張る（中では、張った人以外の時間が 1/5）
     dilation(spec, aim) {
       const c = groundPointOf(aim, 40); c.y = W.heightAt(c.x, c.z) + 1.2;
@@ -4046,7 +4115,7 @@
   function updateAimMarker() {
     const spec = st.slots[st.slot];
     const areaForms = { rain: 1, mist: 1, vortex: 1, lob: 1, meteor: 1 };
-    const SECRET_AREA = { cumulo: 10, horizon: 10, yggdrasil: 12, dilation: 10, philosopher: 9 };
+    const SECRET_AREA = { moths: 6, cumulo: 10, horizon: 10, yggdrasil: 12, dilation: 10, philosopher: 9 };
     if (!spec || !(spec.secret ? SECRET_AREA[spec.secret] : areaForms[spec.form]) || st.paused) { aimMarker.visible = false; return; }
     const aim = getAim(70);
     const p = spec.form === 'lob' && aim.target ? aim.target.pos.clone() : groundPointOf(aim, spec.form === 'lob' ? 50 : 45);
@@ -4505,7 +4574,20 @@
     }
     touchCd = 2;
     D.invul = 4.5;
-    const sc = RP.fieldScale(D.fieldLv), hpK = coNow ? 1 + (CO.n - 1) * 0.8 : 1; // 人数で増えるのは HP だけ
+    D.fieldGo = false; D.fieldHp = coNow ? 1 + (CO.n - 1) * 0.8 : 1; // 第57版: ボスは、始まりの場所から少し歩くと現れる（fieldBegin）
+    D.cp = null; D.fieldWon = false; D.fieldT0 = st.time;
+    st.spot = null; if (MG.UI && MG.UI.onSpot) MG.UI.onSpot(null);
+    if (MG.UI && MG.UI.onFloor) MG.UI.onFloor(D.floor, true);
+    after(1.0, () => { if (D.on && D.field && !D.fieldGo && MG.UI && MG.UI.toast) MG.UI.toast('静かな夜の草原。前へ進むと、空から天の魔導王が降りてくる（灯籠は魔法を当てると灯る）', 5200); });
+    AU.respawn();
+    return true;
+  }
+  // 第57版: 天の魔導王が降りてくる（誰かが始まりの場所から FIELD_GO m 進んだとき。send: 仲間に知らせる）
+  const FIELD_GO = 14;
+  function fieldBegin(send) {
+    if (!D.on || !D.field || D.fieldGo) return false;
+    D.fieldGo = true; D.fieldT0 = st.time;
+    const data = D.data, sc = RP.fieldScale(D.fieldLv), hpK = D.fieldHp || 1; // 人数で増えるのは HP だけ
     data.spawns.forEach((e, i) => {
       const t = spawnEnemy(e.type, new V3(e.x, 0, e.z), 1, Object.assign({}, sc, { hp: sc.hp * hpK }), 'e' + i);
       if (!t) return;
@@ -4513,11 +4595,8 @@
       t.sk = { intro: 4.4, cd: 2.0, strafe: 1, flipT: 5 }; t.skInv = 4.6; t.armsN = 2; t.skPh = 1;
       skyIntro(t); // 第53版: 空の巨大な魔法陣とひび
     });
-    D.cp = null; D.fieldWon = false; D.fieldT0 = st.time;
-    st.spot = null; if (MG.UI && MG.UI.onSpot) MG.UI.onSpot(null);
-    if (MG.UI && MG.UI.onFloor) MG.UI.onFloor(D.floor, true);
     after(1.2, () => { if (D.on && D.field && MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('天の魔導王', '空を統べる、六つの腕の王'); });
-    AU.respawn();
+    if (send) coSend({ t: 'fgo' });
     return true;
   }
   G.enterField = function () { return CO.on ? false : startRun(null, { field: true, lv: P.prog.level }); };
@@ -5039,7 +5118,7 @@
   //   nova   天の環（第3段階）: 地面をはう光の輪が広がる。跳べばよけられる
   //   judge  天墜（第3段階）: 頭上に三重の巨大な魔法陣 → 光の柱が落ちる（赤い輪の外へ走る）
   // ======================================================================
-  const SKY = { fx: [], tex: null, tex2: null, blade: null, shardGeo: null, faultTex: null };
+  const SKY = { warns: [], fx: [], tex: null, tex2: null, blade: null, shardGeo: null, faultTex: null };
   const SKY_COL = ['#ffd86a', '#7ad8ff'];
   function skyCircleTex() {
     if (SKY.tex) return SKY.tex;
@@ -5098,11 +5177,19 @@
     const mat = new THREE.MeshBasicMaterial({ map: o.big ? skyCircleTex2() : skyCircleTex(), color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat); m.position.copy(pos); m.lookAt(pos.clone().add(normal)); scene.add(m);
     const gl = FX.glowSprite(color, size * 1.1); gl.material = gl.material.clone(); gl.material.opacity = 0; gl.position.copy(pos); scene.add(gl);
+    let wr = null, wd = null;
+    if (o.warn) { // 第57版: 技の予告の輪。灯った灯籠の光が届く所では、赤い縁と薄い塗りを足してくっきり見せる
+      const R = size / 2, wm = (op) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+      wr = new THREE.Mesh(new THREE.RingGeometry(R * 0.9, R, 96), wm()); wd = new THREE.Mesh(new THREE.CircleGeometry(R * 0.9, 64), wm());
+      wr.material.depthTest = false; wr.renderOrder = 12; // 縁は草に隠れないよう、上に重ねて描く
+      [wr, wd].forEach((q, n) => { q.position.copy(pos).addScaledVector(normal, 0.03 + n * 0.01); q.lookAt(q.position.clone().add(normal)); scene.add(q); });
+      SKY.warns.push(wr);
+    }
     if (normal.y > 0.9 && W.fieldLight && pos.y - W.heightAt(pos.x, pos.z) < 1.5) W.fieldLight({ x: pos.x, z: pos.z, r: size * 0.9, c: color, k: 0.5, life }); // 第56版: 地面の魔法陣のまわりの草が照らされる
     let t = 0; const sp = o.spin != null ? o.spin : Math.random() < 0.5 ? -1.6 : 1.6, grow = o.grow || 0.3;
     return skyAdd({
-      upd(dt) { t += dt; const a = Math.min(1, t / grow) * Math.min(1, Math.max(0, (life - t) / 0.35)); mat.opacity = a * 0.95; const gd = camera ? Math.min(1, Math.max(0, (pos.distanceTo(camera.position) - size * 0.55) / (size * 0.7))) : 1; gl.material.opacity = a * (o.glow != null ? o.glow : 0.45) * gd; /* 第54版: カメラに近い魔法陣は、にじみの光が画面を白く覆わないよう薄くする */ m.scale.setScalar(0.4 + 0.6 * Math.min(1, t / grow)); m.rotateZ(dt * sp); return t >= life; },
-      end() { scene.remove(m); scene.remove(gl); m.geometry.dispose(); mat.dispose(); gl.material.dispose(); },
+      upd(dt) { t += dt; const a = Math.min(1, t / grow) * Math.min(1, Math.max(0, (life - t) / 0.35)); mat.opacity = a * 0.95; const gd = camera ? Math.min(1, Math.max(0, (pos.distanceTo(camera.position) - size * 0.55) / (size * 0.7))) : 1; gl.material.opacity = a * (o.glow != null ? o.glow : 0.45) * gd; /* 第54版: カメラに近い魔法陣は、にじみの光が画面を白く覆わないよう薄くする */ if (wr) { const lk = W.lanternLightAt ? W.lanternLightAt(pos.x, pos.z, size * 0.5) : 0; wr.material.opacity = a * lk * (0.8 + 0.2 * Math.sin(t * 12)); wd.material.opacity = a * lk * 0.22; wr.scale.copy(m.scale); wd.scale.copy(m.scale); } m.scale.setScalar(0.4 + 0.6 * Math.min(1, t / grow)); m.rotateZ(dt * sp); return t >= life; },
+      end() { scene.remove(m); scene.remove(gl); m.geometry.dispose(); mat.dispose(); gl.material.dispose(); if (wr) { [wr, wd].forEach((q) => { scene.remove(q); q.geometry.dispose(); q.material.dispose(); }); const i = SKY.warns.indexOf(wr); if (i >= 0) SKY.warns.splice(i, 1); } },
     });
   }
   // ガラスのかけら（空間が割れたときに飛び散る）
@@ -5193,7 +5280,7 @@
   // 星の雨の 1 か所（地面に赤い輪 → 空の魔法陣から剣が落ちて弾ける）
   function rainFx(x, z, delay, dmg, color) {
     const y0 = W.heightAt(x, z);
-    circleFx(new V3(x, y0 + 0.1, z), UP, 4.8, '#ff7a4a', delay + 0.2);
+    circleFx(new V3(x, y0 + 0.1, z), UP, 4.8, '#ff7a4a', delay + 0.2, { warn: true });
     circleFx(new V3(x, 18, z), new V3(0, -1, 0), 3.4, color, delay + 0.5);
     swordFx(new V3(x, 18, z), new V3(x, y0, z), 90, 0, color, Math.max(0, delay - 0.2));
     let t = 0, fired = false;
@@ -5215,7 +5302,7 @@
   // 退けの陣（中心 x, z・半径 r。w 秒後に弾ける）
   function repelFx(x, z, r, dmg, w) {
     const y0 = W.heightAt(x, z);
-    circleFx(new V3(x, y0 + 0.12, z), UP, r * 2, '#ff8a5a', w + 0.25);
+    circleFx(new V3(x, y0 + 0.12, z), UP, r * 2, '#ff8a5a', w + 0.25, { warn: true });
     let t = 0, fired = false;
     return skyAdd({
       upd(dt) {
@@ -5293,7 +5380,7 @@
   const JUDGE_R = 9;
   function judgeFx(x, z, dmg, w) {
     const y0 = W.heightAt(x, z);
-    circleFx(new V3(x, y0 + 0.12, z), UP, JUDGE_R * 2.15, '#ff4a3a', w + 0.3, { big: true, spin: 0.4, glow: 0.25 });
+    circleFx(new V3(x, y0 + 0.12, z), UP, JUDGE_R * 2.15, '#ff4a3a', w + 0.3, { big: true, spin: 0.4, glow: 0.25, warn: true });
     circleFx(new V3(x, 26, z), new V3(0, -1, 0), 30, '#ffd86a', w + 0.5, { big: true, spin: 0.5, grow: 0.8 });
     circleFx(new V3(x, 30, z), new V3(0, -1, 0), 20, '#7ad8ff', w + 0.4, { spin: -0.9, grow: 1.0 });
     circleFx(new V3(x, 34, z), new V3(0, -1, 0), 11, '#ffffff', w + 0.3, { big: true, spin: 1.6, grow: 1.2 });
@@ -5359,7 +5446,7 @@
     if (k === 'cage' && Array.isArray(p.s)) {
       p.s.slice(0, 4).forEach((s) => {
         const c = vec(s); if (!c) return; const y0 = W.heightAt(c.x, c.z), N = 12; if (W.fieldDim) W.fieldDim(0.35, 1.8);
-        circleFx(new V3(c.x, y0 + 0.12, c.z), UP, 19, '#ff6a4a', 1.7, { big: true, spin: 0.8 });
+        circleFx(new V3(c.x, y0 + 0.12, c.z), UP, 19, '#ff6a4a', 1.7, { big: true, spin: 0.8, warn: true });
         for (let i = 0; i < N; i++) {
           const a = (i / N) * Math.PI * 2, cp = new V3(c.x + Math.cos(a) * 9, y0 + (i % 2 ? 3.6 : 1.3), c.z + Math.sin(a) * 9), tp = new V3(c.x, y0 + 1.1, c.z);
           circleFx(cp, tp.clone().sub(cp).normalize(), 2.2, SKY_COL[i % 2], 1.9 + i * 0.03);
@@ -5736,6 +5823,7 @@
     updateEbolts(dt);
     updateSky(dt);
     updateSwarm(dt); // 第56版
+    if (D.field && !D.fieldGo && D.alive && W.dun && W.dun.start && Math.hypot(player.pos.x - W.dun.start.x, player.pos.z - W.dun.start.z) > FIELD_GO) fieldBegin(true); // 第57版
     updateRevive(dt);
     // 第43版: 隠し部屋に入ったら、地図に出す（それまでは、部屋も通路も地図に出ない）
     if (D.data && D.data.hidden && !D.hiddenSeen) {
@@ -6200,6 +6288,7 @@
         if (m.k && t.alive) damage(t, t.hp, null, false, from);
         return true;
       }
+      case 'fgo': return D.field ? fieldBegin(false) : false; // 第57版: 仲間が先に進んだので、魔導王が降りてくる
       case 'lan': { // 第56版: 仲間の魔法で灯籠が灯った（火の広がり方は、こちらでも同じ決まりで決める）
         const i = Math.floor(+m.i);
         if (W.stage !== 'field' || !(i >= 0 && i < 200)) return false;
@@ -6330,6 +6419,9 @@
     lanternsOut: (x, z, r) => lanternsOut(x, z, r),
     swarm: () => { if (!SWM.g) return null; let d = 0; for (let i = 0; i < SWM.N; i++) d += Math.hypot(SWM.g.pos[i * 3] - SWM.anchor.x, SWM.g.pos[i * 3 + 1] - SWM.anchor.y, SWM.g.pos[i * 3 + 2] - SWM.anchor.z); const lit = (W.lanterns ? W.lanterns() : []).filter((q) => q.lit); let moth = 0; for (let i = 0; i < SWM.N; i++) { const x = SWM.g.pos[i * 3], z = SWM.g.pos[i * 3 + 2]; if (lit.some((q) => Math.hypot(q.x - x, q.z - z) < 2.5)) moth++; } return { moth, n: SWM.N, mode: SWM.mode, vis: SWM.g.pts.visible, alpha: +SWM.alpha.toFixed(2), spread: +(d / SWM.N).toFixed(2) }; },
     tl: () => TL.log.slice(),
+    warns: () => SKY.warns.map((w) => +w.material.opacity.toFixed(2)),
+    moth: () => ({ shield: MOTH.shield, active: MOTH.until > st.time, blocked: MOTH.blocked }),
+    fieldBegin: () => fieldBegin(true),
     skyHold(on) { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t || !t.sk) return false; t.sk.hold = !!on; return true; }, // 動作確認用: ボスが自分で技を出さないようにする
     bossHp(r) { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t) return false; t.skInv = 0; t.hp = Math.max(1, Math.round(t.maxHp * r)); drawBar(t); return true; },
     scene: () => scene, // 動作確認用（第30版）
