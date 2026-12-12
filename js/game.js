@@ -2429,6 +2429,58 @@
   }
   // 隠し魔法の当たり方をそろえる（並べたことばの効果は乗せない）
   const MOTH = { shield: 0, until: 0, blocked: 0 }; // 第57版: 灯蛾乱舞の盾（自分の分だけ）
+  // 第60版: 灯蛾乱舞の蛾の形（胴体と左右の羽）。羽の絵はその場で描く（前羽・後羽・波の帯・翅脈・目玉模様）。ふちと目玉模様だけが自分で光る
+  let mothKitC = null;
+  function mothKit() {
+    if (mothKitC) return mothKitC;
+    const S = 256, cv = (fn) => { const c = document.createElement('canvas'); c.width = c.height = S; fn(c.getContext('2d')); const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t; };
+    // 羽の形（左端が付け根・上が頭の向き）
+    const fore = (g) => { g.beginPath(); g.moveTo(4, 96); g.bezierCurveTo(60, 50, 160, 22, 246, 30); g.bezierCurveTo(250, 60, 232, 110, 200, 134); g.bezierCurveTo(140, 146, 70, 146, 4, 140); g.closePath(); };
+    const hind = (g) => { g.beginPath(); g.moveTo(4, 130); g.bezierCurveTo(80, 128, 160, 136, 172, 170); g.bezierCurveTo(180, 206, 132, 232, 80, 228); g.bezierCurveTo(36, 222, 10, 196, 4, 166); g.closePath(); };
+    // 本物の蛾の模様: 付け根から外へ暗くなる黄土色のまだら・波打つ横すじ 2 本・小さな三日月の斑点・ふちの暗い帯と縁毛の市松。光るのは付け根の近くと翅脈だけ
+    const wings = (g, glow) => {
+      g.clearRect(0, 0, S, S);
+      const wavy = (x0, x1, y0, y1, amp, seed) => { g.beginPath(); for (let k = 0; k <= 30; k++) { const u = k / 30, x = x0 + (x1 - x0) * u + Math.sin(u * 23 + seed) * amp * (k % 2 ? 1 : 0.4) + (Math.random() - 0.5) * 3, y = y0 + (y1 - y0) * u; k ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); }; // 少しぎざぎざの不規則な線
+      [hind, fore].forEach((shape, w) => {
+        g.save(); shape(g); g.clip();
+        if (!glow) {
+          const gr = g.createLinearGradient(0, 0, S, 0);
+          if (w) { gr.addColorStop(0, '#5a3e24'); gr.addColorStop(0.3, '#9c7346'); gr.addColorStop(0.62, '#b88f5c'); gr.addColorStop(0.85, '#7d5a36'); gr.addColorStop(1, '#4a321c'); }
+          else { gr.addColorStop(0, '#6a4c30'); gr.addColorStop(0.5, '#c4a274'); gr.addColorStop(0.85, '#94704a'); gr.addColorStop(1, '#5a4028'); }
+          g.fillStyle = gr; g.fillRect(0, 0, S, S);
+          for (let k = 0; k < 1800; k++) { const r = Math.random(); g.fillStyle = r < 0.5 ? 'rgba(255,235,200,0.07)' : 'rgba(45,28,12,0.12)'; g.fillRect(Math.random() * S, Math.random() * S, 1 + Math.random() * 3, 1 + Math.random() * 2); } // 鱗粉のまだら
+          g.filter = 'blur(0.8px)'; g.strokeStyle = 'rgba(55,35,18,0.2)'; g.lineWidth = 1; // 翅脈（かすかに）
+          for (let k = 0; k < 8; k++) { g.beginPath(); g.moveTo(6, w ? 112 : 150); g.quadraticCurveTo(80, (w ? 70 : 165) + k * (w ? 7 : 9), 250, (w ? 30 : 140) + k * (w ? 14 : 15)); g.stroke(); }
+          if (w) { // 前羽の横すじ（内側と外側）と三日月の斑点
+            g.strokeStyle = 'rgba(48,30,14,0.6)'; g.lineWidth = 2; wavy(70, 92, 40, 140, 5, 1); wavy(150, 176, 24, 136, 6, 3);
+            g.strokeStyle = 'rgba(240,215,170,0.3)'; g.lineWidth = 1.5; wavy(155, 181, 24, 136, 6, 3);
+            g.fillStyle = 'rgba(40,24,10,0.7)'; g.beginPath(); g.ellipse(122, 86, 5, 8, 0.3, 0, 6.283); g.fill();
+            g.fillStyle = 'rgba(200,170,120,0.6)'; g.beginPath(); g.ellipse(123.5, 84.5, 2, 5, 0.3, 0, 6.283); g.fill();
+            g.filter = 'blur(6px)'; g.fillStyle = 'rgba(235,215,180,0.3)'; g.beginPath(); g.ellipse(218, 52, 22, 12, -0.3, 0, 6.283); g.fill(); g.filter = 'blur(0.8px)'; // 羽の先の明るい所
+          } else { // 後羽: 淡いすじ 1 本と小さな点
+            g.strokeStyle = 'rgba(60,38,18,0.45)'; g.lineWidth = 2.5; wavy(120, 140, 140, 240, 4, 2);
+            g.fillStyle = 'rgba(50,30,12,0.55)'; g.beginPath(); g.arc(88, 178, 5, 0, 6.283); g.fill();
+          }
+          g.filter = 'blur(3px)'; g.lineWidth = 18; g.strokeStyle = 'rgba(50,32,16,0.5)'; shape(g); g.stroke(); g.filter = 'none'; // ふちの暗い帯
+          g.setLineDash([3, 5, 2, 6]); g.lineWidth = 3; g.strokeStyle = 'rgba(215,190,150,0.35)'; shape(g); g.stroke(); g.setLineDash([]); // 縁毛（ふちの細かい毛）
+        } else {
+          g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+          const rg = g.createRadialGradient(0, w ? 110 : 150, 4, 0, w ? 110 : 150, 120); rg.addColorStop(0, 'rgba(255,190,90,0.9)'); rg.addColorStop(1, 'rgba(255,150,40,0)'); // 付け根の近くがぼんやり光る
+          g.fillStyle = rg; g.fillRect(0, 0, S, S);
+          g.strokeStyle = 'rgba(255,170,70,0.18)'; g.lineWidth = 2; // 翅脈がかすかに光る
+          for (let k = 0; k < 8; k++) { g.beginPath(); g.moveTo(6, w ? 112 : 150); g.quadraticCurveTo(80, (w ? 70 : 165) + k * (w ? 7 : 9), 250, (w ? 30 : 140) + k * (w ? 14 : 15)); g.stroke(); }
+        }
+        g.restore();
+      });
+    };
+    const map = cv((g) => wings(g, false)), glow = cv((g) => wings(g, true));
+    const wingGeo = (side) => { const ge = new THREE.PlaneGeometry(0.14, 0.14); ge.rotateX(-Math.PI / 2); ge.translate(0.07, 0, 0); if (side < 0) ge.scale(-1, 1, 1); return ge; };
+    const wingMat = new THREE.MeshLambertMaterial({ map, emissiveMap: glow, emissive: new THREE.Color('#ffb060'), emissiveIntensity: 0.8, alphaTest: 0.5, side: THREE.DoubleSide });
+    const bodyGeo = new THREE.SphereGeometry(1, 8, 6); bodyGeo.scale(0.016, 0.016, 0.06); bodyGeo.translate(0, 0, 0.012);
+    const bodyMat = new THREE.MeshLambertMaterial({ color: '#7a5a3a', emissive: new THREE.Color('#ffa040'), emissiveIntensity: 0.6 });
+    mothKitC = { wR: wingGeo(1), wL: wingGeo(-1), wingMat, bodyGeo, bodyMat };
+    return mothKitC;
+  }
   const cleanSpec = (spec, o) => Object.assign({}, spec, { burn: 0, freeze: 0, corrode: 0, knock: 0, rewind: 0, pulses: 0, pull: 0, chainHit: 0, split: 0, crit: 0, drain: 0 }, o || {});
   // 木や鳥など、いくつもの部品でできた物を片づける（光の玉の材質は色ごとに共有しているので消さない）
   function disposeObj(o) {
@@ -3282,10 +3334,17 @@
       const goal = groundPointOf(aim, 30); goal.y = W.heightAt(goal.x, goal.z) + 1.4;
       const N = 260, NS = 70, DUR = 9, S = cleanSpec(spec, {});
       const G = W.makeGlowPoints(N); scene.add(G.pts);
+      // 第60版: 1 匹ずつ胴体と左右の羽を持つ（羽ばたき・飛ぶ向き・傾き）。光の点は腹の灯りとして小さく、ゆっくり明滅する
+      const K = mothKit(), body = new THREE.InstancedMesh(K.bodyGeo, K.bodyMat, N), wR = new THREE.InstancedMesh(K.wR, K.wingMat, N), wL = new THREE.InstancedMesh(K.wL, K.wingMat, N), mg = new THREE.Group();
+      [body, wR, wL].forEach((m) => { m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mg.add(m); });
+      const tint = new THREE.Color();
+      for (let i = 0; i < N; i++) { tint.setHSL(0.07 + Math.random() * 0.06, 0.25, 0.82 + Math.random() * 0.16); wR.setColorAt(i, tint); wL.setColorAt(i, tint); }
+      scene.add(mg);
+      const D3 = new THREE.Object3D(), flap = new Float32Array(N), fq = new Float32Array(N), yaw = new Float32Array(N), jit = new Float32Array(N * 3), jitT = new Float32Array(N);
       const P = G.pos, V = new Float32Array(N * 3), ph = new Float32Array(N), tgt = new Array(N).fill(null), gone = new Uint8Array(N);
       const f = aim.dir.clone().normalize();
       for (let i = 0; i < N; i++) {
-        ph[i] = Math.random() * 6.283;
+        ph[i] = Math.random() * 6.283; flap[i] = Math.random() * 6.283; fq[i] = 9 + Math.random() * 5; yaw[i] = Math.atan2(-f.x, -f.z);
         P.set([c0.x + f.x * 0.8 + rand(-0.3, 0.3), c0.y + 1.3 + rand(-0.3, 0.3), c0.z + f.z * 0.8 + rand(-0.3, 0.3)], i * 3);
         const s = rand(8, 20); V.set([f.x * s + rand(-5, 5), f.y * s + rand(-1, 5), f.z * s + rand(-5, 5)], i * 3);
       }
@@ -3314,14 +3373,28 @@
           let tx = P[j], ty = P[j + 1], tz = P[j + 2], k = 0, dmp = 1.5;
           if (i < NS && i >= shieldN && !gone[i]) { gone[i] = 1; V[j] += rand(-8, 8); V[j + 1] += rand(2, 7); V[j + 2] += rand(-8, 8); } // 盾が 1 回防ぐごとに、何匹か散っていく
           if (end || gone[i]) { V[j + 1] += 3 * dt; dmp = 0.8; }
-          else if (i < NS) { const r = 1.25 + (i % 5) * 0.17; tx = cc.x + Math.cos(a) * r; tz = cc.z + Math.sin(a) * r; ty = cc.y - 0.7 + ((i * 7) % 10) * 0.19 + Math.sin(t * 3 + ph[i]) * 0.15; k = 16; dmp = 5; }
+          else if (i < NS) { const r = 1.5 + (i % 5) * 0.2; tx = cc.x + Math.cos(a) * r; tz = cc.z + Math.sin(a) * r; ty = cc.y - 0.9 + ((i * 7) % 10) * 0.12 + Math.sin(t * 3 + ph[i]) * 0.15; k = 16; dmp = 5; }
           else if (tgt[i] && tgt[i].alive) { const tg = tgt[i], r = tg.r + 0.45 + (i % 4) * 0.22, b = ph[i] + t * 4.5; tx = tg.center.x + Math.cos(b) * r; tz = tg.center.z + Math.sin(b) * r; ty = tg.center.y + Math.sin(ph[i] * 3 + t * 4) * Math.max(0.5, tg.r * 0.8); k = 8; dmp = 2.6; }
           else if (L) { const b = ph[i] + t * 3; tx = L.x + Math.cos(b) * 0.8; ty = L.y + Math.sin(b * 1.7) * 0.4; tz = L.z + Math.sin(b) * 0.8; k = 5; dmp = 2.2; if (Math.hypot(P[j] - L.x, P[j + 2] - L.z) < 1.5) atLantern++; }
           else { const r = 1.5 + (i % 7) * 0.35, b = ph[i] + t * 2; tx = goal.x + Math.cos(b) * r; tz = goal.z + Math.sin(b) * r; ty = goal.y + Math.sin(b * 1.3) * 0.8; k = 4; dmp = 2; }
-          V[j] += ((tx - P[j]) * k - V[j] * dmp) * dt; V[j + 1] += ((ty - P[j + 1]) * k - V[j + 1] * dmp) * dt; V[j + 2] += ((tz - P[j + 2]) * k - V[j + 2] * dmp) * dt;
+          // 蛾らしく、細かくジグザグにふらつく（0.15〜0.35 秒ごとに向きが変わる）
+          if ((jitT[i] -= dt) <= 0) { jitT[i] = rand(0.15, 0.35); jit[j] = rand(-1, 1); jit[j + 1] = rand(-0.7, 1); jit[j + 2] = rand(-1, 1); }
+          const jk = gone[i] || end ? 4 : 9;
+          V[j] += ((tx - P[j]) * k - V[j] * dmp + jit[j] * jk) * dt; V[j + 1] += ((ty - P[j + 1]) * k - V[j + 1] * dmp + jit[j + 1] * jk) * dt; V[j + 2] += ((tz - P[j + 2]) * k - V[j + 2] * dmp + jit[j + 2] * jk) * dt;
           P[j] += V[j] * dt; P[j + 1] += V[j + 1] * dt; P[j + 2] += V[j + 2] * dt;
-          const fl = Math.abs(Math.sin(t * 28 + ph[i] * 7)), al = fade * (gone[i] ? Math.max(0, 1 - V[j + 1] * 0.05) : 1); // 羽ばたき（大きさがちらつく）
-          G.size[i] = (0.14 + 0.13 * fl) * (i < NS ? 1.1 : 1);
+          const al = fade * (gone[i] ? Math.max(0, 1 - V[j + 1] * 0.05) : 1);
+          // 腹の灯り（ゆっくり明滅）
+          G.size[i] = (0.07 + 0.035 * Math.sin(t * 2.2 + ph[i] * 5)) * (i < NS ? 1.1 : 1);
+          // 羽ばたき・飛ぶ向き（ゆっくり向きを変える）・上り下りの傾き
+          const sp2 = Math.hypot(V[j], V[j + 2]);
+          if (sp2 > 0.3) { let dy = Math.atan2(-V[j], -V[j + 2]) - yaw[i]; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); yaw[i] += dy * Math.min(1, dt * 9); }
+          flap[i] += dt * fq[i] * 6.283 * (V[j + 1] > 1 ? 1.25 : 1);
+          const fa = 0.3 + 0.8 * Math.sin(flap[i]), sc = Math.max(0.02, al) * (i < NS ? 0.8 : 1);
+          D3.position.set(P[j], P[j + 1], P[j + 2]); D3.rotation.set(Math.max(-0.7, Math.min(0.7, Math.atan2(V[j + 1], sp2 + 0.5))), yaw[i], Math.sin(flap[i] * 0.5) * 0.08, 'YXZ'); D3.scale.setScalar(sc);
+          D3.updateMatrix(); body.setMatrixAt(i, D3.matrix);
+          D3.rotation.z += fa; D3.updateMatrix(); wR.setMatrixAt(i, D3.matrix);
+          D3.rotation.z -= fa * 2; D3.updateMatrix(); wL.setMatrixAt(i, D3.matrix);
+          if (Math.random() < 0.0025 * fade) FX.emit(new V3(P[j], P[j + 1], P[j + 2]), { count: 2, c1: '#ffe0a0', c2: '#fff6d0', speed: 0.3, life: 1.0, size: 0.07, drag: 2.5, gravity: -1.2 }); // 鱗粉がこぼれる
           if (i % 3 === 0) { G.col[j] = 0.85 * al; G.col[j + 1] = 1.0 * al; G.col[j + 2] = 0.75 * al; } else { G.col[j] = 1.0 * al; G.col[j + 1] = 0.82 * al; G.col[j + 2] = 0.5 * al; }
         }
         // 灯籠に十分集まったら、灯す（自分の魔法のときだけ。仲間の画面には 'lan' で届く）
@@ -3338,9 +3411,10 @@
           });
         }
         G.mat.uniforms.uScale.value = W.pointScale(); G.flush();
-        if (t >= DUR) { scene.remove(G.pts); G.pts.geometry.dispose(); G.mat.dispose(); if (!rem && MOTH.until <= st.time + 0.05) MOTH.shield = 0; return false; }
+        [body, wR, wL].forEach((m) => { m.instanceMatrix.needsUpdate = true; });
+        if (t >= DUR) { scene.remove(G.pts); G.pts.geometry.dispose(); G.mat.dispose(); scene.remove(mg); [body, wR, wL].forEach((m) => m.dispose()); if (!rem && MOTH.until <= st.time + 0.05) MOTH.shield = 0; return false; }
         return true;
-      }, [G.pts]);
+      }, [G.pts, mg]);
     },
     // 時間遅延: 狙った場所に半径 10m の時の球を 8 秒張る（中では、張った人以外の時間が 1/5）
     dilation(spec, aim) {
