@@ -1195,10 +1195,25 @@
   API.envPlay = (k) => (ready() && ambi.bus && ENV_EV[k] ? (ENV_EV[k](), true) : false); // 動作確認用
 
   // ---- 天の魔導王の戦いの音（第59版）。演出の時間割（ため・静止・着弾・段階・討伐）に合わせて鳴らす ----
-  const bossLog = [];
+  const bossLog = [], runeLog = [];
   API.boss = function (ev, ap, k) {
     if (!ready()) return;
     if (ev === 'warn' && !throttle('bossWarn', 250)) return;
+    if (ev === 'rune') { // 第61版: 魔法陣が 1 層開く（たくさん開くので、記録は別にして間を空ける）
+      if (!throttle('bossRune', 55)) return;
+      runeLog.push(k == null ? -1 : k); if (runeLog.length > 60) runeLog.shift();
+      const d = bus(ap || null, 0.7), sc = [0, 2, 4, 7, 9, 12, 14, 16, 19], n = Math.max(0, k | 0), f = 587.3 * Math.pow(2, sc[n % sc.length] / 12);
+      tone({ f0: f, dur: 0.9, vol: 0.05, attack: 0.004, dest: d }); tone({ f0: f * 2.01, dur: 0.45, vol: 0.018, attack: 0.004, dest: d });
+      noise({ type: 'bandpass', f0: 2600 + n * 400, f1: 6500 + n * 400, sweep: 0.18, q: 2, dur: 0.2, vol: 0.05, dest: d });
+      return;
+    }
+    if (ev === 'swing') { // 第61版: 腕を振る・突き出す（衣と光が空気を切る音）。k=1 は大きな振り
+      if (!throttle('bossSwing', 90)) return;
+      const d = bus(ap || null, 0.5), b = k ? 1 : 0.6;
+      noise({ type: 'bandpass', f0: 300, f1: 1500, sweep: 0.22, q: 1.2, dur: 0.3, vol: 0.22 * b, attack: 0.08, dest: d });
+      tone({ f0: 90, f1: 55, dur: 0.25, vol: 0.12 * b, attack: 0.03, dest: d });
+      return;
+    }
     bossLog.push(ev); if (bossLog.length > 40) bossLog.shift();
     const d = bus(ap || null, ev === 'warn' ? 0.6 : 0.8);
     if (ev === 'descend') { // 空から降りてくる（約 4 秒）: 吸いこまれる音・低い合唱・せり上がる低音
@@ -1245,6 +1260,7 @@
     }
   };
   API.bossLog = () => bossLog.slice();
+  API.runeLog = () => runeLog.slice();
 
   MG.Audio = API;
 })();

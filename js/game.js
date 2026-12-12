@@ -5260,26 +5260,139 @@
   function clearSky() { SKY.fx.forEach((o) => o.end()); SKY.fx.length = 0; }
   // 線分 a→b と点 p の距離
   function segDist(a, b, p) { const ab = b.clone().sub(a), L2 = ab.lengthSq(); const k = L2 > 1e-9 ? Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / L2)) : 0; return a.clone().addScaledVector(ab, k).distanceTo(p); }
-  // 魔法陣（normal の向きを向く。life 秒で消える）。o.big: 大きな魔法陣の模様, o.spin: 回る速さ
+  // 第61版: 大きな魔法陣を 6 つの層に分けた模様。重ねると skyCircleTex2 と同じ形になる
+  //  0 外の輪 → 1 文字の帯 → 2 輪と小円 → 3 八芒星 → 4 六芒星・放射線・中の輪 → 5 内の輪
+  function skyLayers() {
+    if (SKY.layers) return SKY.layers;
+    let sd = 4242; const rn = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+    const mk = (fn) => FX.canvasTex(512, 512, (c, w) => {
+      const C = w / 2; c.clearRect(0, 0, w, w); c.strokeStyle = '#ffffff'; c.fillStyle = '#ffffff'; c.lineCap = 'round'; c.lineJoin = 'round';
+      const ring = (r, lw) => { c.lineWidth = lw; c.beginPath(); c.arc(C, C, r, 0, Math.PI * 2); c.stroke(); };
+      fn(c, C, ring);
+    });
+    SKY.layers = [
+      mk((c, C, ring) => { ring(250, 9); ring(236, 3); }),
+      mk((c, C) => {
+        for (let k = 0; k < 40; k++) {
+          const a = (k / 40) * Math.PI * 2; c.save(); c.translate(C + Math.cos(a) * 217, C + Math.sin(a) * 217); c.rotate(a + Math.PI / 2); c.lineWidth = 2.6; c.beginPath();
+          for (let q = 0; q < 3; q++) { const x0 = (rn() - 0.5) * 14, y0 = (rn() - 0.5) * 14; c.moveTo(x0, y0); c.lineTo(x0 + (rn() - 0.5) * 12, y0 + (rn() - 0.5) * 12); }
+          c.stroke(); c.restore();
+        }
+      }),
+      mk((c, C, ring) => { ring(198, 6); ring(186, 2); for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2 + Math.PI / 8; c.beginPath(); c.arc(C + Math.cos(a) * 186, C + Math.sin(a) * 186, 11, 0, Math.PI * 2); c.lineWidth = 4; c.stroke(); } }),
+      mk((c, C) => { c.lineWidth = 4.5; [0, Math.PI / 4].forEach((o) => { c.beginPath(); for (let k = 0; k <= 4; k++) { const a = o + (k * Math.PI) / 2, x = C + Math.cos(a) * 186, y = C + Math.sin(a) * 186; if (k) c.lineTo(x, y); else c.moveTo(x, y); } c.stroke(); }); }),
+      mk((c, C, ring) => {
+        ring(128, 5);
+        c.lineWidth = 3; c.beginPath(); for (let k = 0; k <= 6; k++) { const a = -Math.PI / 2 + (k * Math.PI * 2) / 6, x = C + Math.cos(a) * 128, y = C + Math.sin(a) * 128; if (k) c.lineTo(x, y); else c.moveTo(x, y); } c.stroke();
+        for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; c.lineWidth = 3; c.beginPath(); c.moveTo(C + Math.cos(a) * 62, C + Math.sin(a) * 62); c.lineTo(C + Math.cos(a) * 128, C + Math.sin(a) * 128); c.stroke(); }
+      }),
+      mk((c, C, ring) => { ring(62, 4); ring(40, 2); }),
+    ];
+    return SKY.layers;
+  }
+  const SKY_LAYER_R = [0.96, 0.85, 0.76, 0.73, 0.5, 0.2]; // 層ごとの半径（魔法陣の半分の大きさに対する割合）。描き始めの火花をここに出す
+  // 線を描き足していく材質: 角度 uA0 から uRev（0→1）の割合まで見せ、描いている先を明るくする
+  function revealMat(map, color) {
+    return new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: true,
+      uniforms: Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog), { map: { value: map }, uC: { value: new THREE.Color(color) }, uOp: { value: 0 }, uRev: { value: 0 }, uA0: { value: 0 } }),
+      vertexShader: '#include <fog_pars_vertex>\nvarying vec2 vUv; void main(){ vUv = uv; vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition;\n#include <fog_vertex>\n}',
+      fragmentShader: `#include <fog_pars_fragment>
+        uniform sampler2D map; uniform vec3 uC; uniform float uOp; uniform float uRev; uniform float uA0; varying vec2 vUv;
+        void main(){
+          vec4 tx = texture2D(map, vUv);
+          vec2 p = vUv - 0.5; float a = fract((atan(p.y, p.x) - uA0) / 6.2831853 + 2.0);
+          float on = uRev >= 0.999 ? 1.0 : 1.0 - smoothstep(uRev - 0.01, uRev, a);
+          float lead = uRev >= 0.999 ? 0.0 : smoothstep(uRev - 0.08, uRev, a) * on;
+          gl_FragColor = vec4(uC * (1.0 + lead * 3.0) + vec3(lead * 0.6), tx.a * uOp * on);
+          #include <tonemapping_fragment>
+          #include <encodings_fragment>
+          #include <fog_fragment>
+        }`,
+    });
+  }
+  SKY.circles = []; // 動作確認用: いま出ている魔法陣の、層の開き方
+  // 魔法陣（normal の向きを向く。life 秒で消える＝出してからの秒）。o.big: 大きな魔法陣の模様, o.spin: 回る速さ
+  //  第61版: o.delay 秒たってから描き始める。線は角度にそって描き足していく（o.grow 秒）。
+  //  o.unfold: 大きな魔法陣を、外の輪から内へ 1 層ずつ開く（o.beats: 層ごとの開く時刻〔delay からの秒〕）。
+  //  o.src: 光の糸の出どころ（魔導王の手の位置を返す関数）。描いている先へ、手から光の粒が流れる
   function circleFx(pos, normal, size, color, life, o) {
     o = o || {};
-    const mat = new THREE.MeshBasicMaterial({ map: o.big ? skyCircleTex2() : skyCircleTex(), color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat); m.position.copy(pos); m.lookAt(pos.clone().add(normal)); scene.add(m);
+    const delay = Math.max(0, o.delay || 0), grow = o.grow || 0.3, unfold = !!(o.big && o.unfold);
+    const g = new THREE.Group(); g.position.copy(pos); g.lookAt(pos.clone().add(normal)); g.visible = false; scene.add(g);
+    const geo = new THREE.PlaneGeometry(size, size), texs = unfold ? skyLayers() : [o.big ? skyCircleTex2() : skyCircleTex()];
+    const sp = o.spin != null ? o.spin : Math.random() < 0.5 ? -1.6 : 1.6;
+    const beats = unfold ? (o.beats || texs.map((_, i) => (i * grow) / texs.length)) : [0];
+    const rd = unfold ? (o.rd || 0.32) : grow; // 1 層を描き終えるまでの秒
+    const lays = texs.map((tx, i) => {
+      const mat = revealMat(tx, color), m = new THREE.Mesh(geo, mat); m.position.z = i * 0.004; m.rotation.z = rand(0, 6.283); m.visible = false; g.add(m);
+      return { m, mat, t0: delay + (beats[i] || 0), a0: rand(0, 6.283), sp: unfold ? sp * (i % 2 ? -0.75 : 1) * (1 + i * 0.12) : sp, R: (unfold ? SKY_LAYER_R[i] : 0.94) * size * 0.5, on: false };
+    });
     const gl = FX.glowSprite(color, size * 1.1); gl.material = gl.material.clone(); gl.material.opacity = 0; gl.position.copy(pos); scene.add(gl);
     let wr = null, wd = null;
     if (o.warn) { // 第57版: 技の予告の輪。灯った灯籠の光が届く所では、赤い縁と薄い塗りを足してくっきり見せる
-      if (AU.boss) AU.boss('warn', ap(pos)); // 第59版: 予告の音
-      const R = size / 2, wm = (op) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+      const R = size / 2, wm = () => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
       wr = new THREE.Mesh(new THREE.RingGeometry(R * 0.9, R, 96), wm()); wd = new THREE.Mesh(new THREE.CircleGeometry(R * 0.9, 64), wm());
       wr.material.depthTest = false; wr.renderOrder = 12; // 縁は草に隠れないよう、上に重ねて描く
-      [wr, wd].forEach((q, n) => { q.position.copy(pos).addScaledVector(normal, 0.03 + n * 0.01); q.lookAt(q.position.clone().add(normal)); scene.add(q); });
+      [wr, wd].forEach((q, n) => { q.position.copy(pos).addScaledVector(normal, 0.03 + n * 0.01); q.lookAt(q.position.clone().add(normal)); q.visible = false; scene.add(q); });
       SKY.warns.push(wr);
     }
-    if (normal.y > 0.9 && W.fieldLight && pos.y - W.heightAt(pos.x, pos.z) < 1.5) W.fieldLight({ x: pos.x, z: pos.z, r: size * 0.9, c: color, k: 0.5, life }); // 第56版: 地面の魔法陣のまわりの草が照らされる
-    let t = 0; const sp = o.spin != null ? o.spin : Math.random() < 0.5 ? -1.6 : 1.6, grow = o.grow || 0.3;
+    const info = { size, unfold, layers: lays.length, shown: 0, rev: 0, delay, src: !!o.src, threads: 0 };
+    SKY.circles.push(info);
+    const tip = new V3(), hp = new V3();
+    let t = 0, shown = false;
     return skyAdd({
-      upd(dt) { t += dt; const a = Math.min(1, t / grow) * Math.min(1, Math.max(0, (life - t) / 0.35)); mat.opacity = a * 0.95; const gd = camera ? Math.min(1, Math.max(0, (pos.distanceTo(camera.position) - size * 0.55) / (size * 0.7))) : 1; gl.material.opacity = a * (o.glow != null ? o.glow : 0.45) * gd; /* 第54版: カメラに近い魔法陣は、にじみの光が画面を白く覆わないよう薄くする */ if (wr) { const lk = W.lanternLightAt ? W.lanternLightAt(pos.x, pos.z, size * 0.5) : 0; wr.material.opacity = a * lk * (0.8 + 0.2 * Math.sin(t * 12)); wd.material.opacity = a * lk * 0.22; wr.scale.copy(m.scale); wd.scale.copy(m.scale); } m.scale.setScalar(0.4 + 0.6 * Math.min(1, t / grow)); m.rotateZ(dt * sp); return t >= life; },
-      end() { scene.remove(m); scene.remove(gl); m.geometry.dispose(); mat.dispose(); gl.material.dispose(); if (wr) { [wr, wd].forEach((q) => { scene.remove(q); q.geometry.dispose(); q.material.dispose(); }); const i = SKY.warns.indexOf(wr); if (i >= 0) SKY.warns.splice(i, 1); } },
+      upd(dt) {
+        t += dt;
+        if (!shown && t >= delay) { // 描き始め
+          shown = true; g.visible = true; if (wr) { wr.visible = wd.visible = true; }
+          if (o.warn && AU.boss) AU.boss('warn', ap(pos)); // 第59版: 予告の音
+          if (normal.y > 0.9 && W.fieldLight && pos.y - W.heightAt(pos.x, pos.z) < 1.5) W.fieldLight({ x: pos.x, z: pos.z, r: size * 0.9, c: color, k: 0.5, life: Math.max(0.3, life - delay) }); // 第56版: 地面の魔法陣のまわりの草が照らされる
+          if (o.tick && AU.boss) AU.boss('rune', ap(pos), o.tick - 1);
+        }
+        const out = Math.min(1, Math.max(0, (life - t) / 0.35));
+        let sum = 0, cur = -1;
+        lays.forEach((L, i) => { if (t >= L.t0 && t - L.t0 < rd) cur = i; });
+        lays.forEach((L, i) => {
+          if (t < L.t0) return;
+          const e = t - L.t0, rv = Math.min(1, e / rd);
+          if (!L.on) { // この層を開く: 描き始めの所に火花・鈴の音
+            L.on = true; L.m.visible = true;
+            if (unfold) {
+              tip.set(Math.cos(L.a0 + L.m.rotation.z) * L.R, Math.sin(L.a0 + L.m.rotation.z) * L.R, 0); g.localToWorld(tip);
+              FX.emit(tip, { count: 14, c1: color, c2: '#ffffff', speed: 2.2, life: 0.45, size: 0.4, drag: 3 });
+              if (AU.boss) AU.boss('rune', ap(pos), i);
+            }
+          }
+          const pop = unfold ? Math.min(1, e / 0.3) : Math.min(1, e / grow), ease = 1 - Math.pow(1 - pop, 3);
+          L.m.scale.setScalar(unfold ? 0.86 + 0.14 * ease + Math.sin(Math.min(1, e / 0.3) * Math.PI) * 0.04 : 0.55 + 0.45 * ease);
+          L.m.rotation.z += dt * L.sp;
+          L.mat.uniforms.uRev.value = rv; L.mat.uniforms.uA0.value = L.a0;
+          L.mat.uniforms.uOp.value = Math.min(1, e / 0.08) * out * 0.95;
+          sum += rv;
+          if (rv < 1) { // 描いている先（ペン先）に火花。手から光の糸が流れてくる
+            const an = L.a0 + rv * 6.283 + L.m.rotation.z, sc = L.m.scale.x;
+            tip.set(Math.cos(an) * L.R * sc, Math.sin(an) * L.R * sc, 0); g.localToWorld(tip);
+            if (Math.random() < 0.7) FX.emit(tip, { count: 1, c1: color, c2: '#ffffff', speed: 0.6, life: 0.3, size: 0.32, drag: 2 });
+            const h = o.src ? o.src() : null;
+            if (h && i === cur) { // 糸は、いちばん新しく描いている層へ 1 本だけ
+              hp.copy(h); info.threads++;
+              for (let k = 0; k < 2; k++) { const u = Math.random(); FX.emit(hp.clone().lerp(tip, u), { count: 1, c1: color, c2: '#ffffff', speed: 0.25, life: 0.22, size: 0.22 + u * 0.12, drag: 4 }); }
+            }
+          }
+        });
+        info.shown = lays.filter((L) => L.on).length; info.rev = +(sum / lays.length).toFixed(2);
+        const a = (sum / lays.length) * out;
+        const gd = camera ? Math.min(1, Math.max(0, (pos.distanceTo(camera.position) - size * 0.55) / (size * 0.7))) : 1;
+        gl.material.opacity = a * (o.glow != null ? o.glow : 0.45) * gd; // 第54版: カメラに近い魔法陣は、にじみの光が画面を白く覆わないよう薄くする
+        if (wr) { const lk = W.lanternLightAt ? W.lanternLightAt(pos.x, pos.z, size * 0.5) : 0, wa = shown ? out * Math.min(1, (t - delay) / 0.2) : 0; wr.material.opacity = wa * lk * (0.8 + 0.2 * Math.sin(t * 12)); wd.material.opacity = wa * lk * 0.22; }
+        return t >= life;
+      },
+      end() {
+        scene.remove(g); scene.remove(gl); geo.dispose(); lays.forEach((L) => L.mat.dispose()); gl.material.dispose();
+        if (wr) { [wr, wd].forEach((q) => { scene.remove(q); q.geometry.dispose(); q.material.dispose(); }); const i = SKY.warns.indexOf(wr); if (i >= 0) SKY.warns.splice(i, 1); }
+        const j = SKY.circles.indexOf(info); if (j >= 0) SKY.circles.splice(j, 1);
+      },
     });
   }
   // ガラスのかけら（空間が割れたときに飛び散る）
@@ -5368,10 +5481,10 @@
     });
   }
   // 星の雨の 1 か所（地面に赤い輪 → 空の魔法陣から剣が落ちて弾ける）
-  function rainFx(x, z, delay, dmg, color) {
+  function rainFx(x, z, delay, dmg, color, open, src) { // 第61版: open 秒に空の魔法陣が描かれ始める（かかげた手から光の糸）
     const y0 = W.heightAt(x, z);
     circleFx(new V3(x, y0 + 0.1, z), UP, 4.8, '#ff7a4a', delay + 0.2, { warn: true });
-    circleFx(new V3(x, 18, z), new V3(0, -1, 0), 3.4, color, delay + 0.5);
+    circleFx(new V3(x, 18, z), new V3(0, -1, 0), 3.4, color, delay + 0.5, { delay: open || 0, grow: 0.28, src });
     swordFx(new V3(x, 18, z), new V3(x, y0, z), 90, 0, color, Math.max(0, delay - 0.2));
     let t = 0, fired = false;
     return skyAdd({
@@ -5410,13 +5523,13 @@
     });
   }
   // 天の環（中心から地面をはう光の輪が広がる。輪が通るときに地面にいると当たる＝跳べばよけられる）
-  function novaFx(x, z, dmg, delay) {
+  function novaFx(x, z, dmg, delay, circle) { // 第61版: circle: 足もとの魔法陣の出し方（false で出さない）
     const y0 = W.heightAt(x, z), SP = 17, RMAX = 70;
     const mat = new THREE.MeshBasicMaterial({ color: 0xffd86a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 128), mat); ring.rotation.x = -Math.PI / 2; ring.position.set(x, y0 + 0.25, z); scene.add(ring);
     const wallM = new THREE.MeshBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     const wall = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 128, 1, true), wallM); wall.position.set(x, y0 + 0.45, z); scene.add(wall);
-    circleFx(new V3(x, y0 + 0.12, z), UP, 12, '#ffd86a', delay + 0.3, { big: true });
+    if (circle !== false) circleFx(new V3(x, y0 + 0.12, z), UP, 12, '#ffd86a', (circle && circle.life) || delay + 0.3, Object.assign({ big: true }, circle || {}));
     let t = -delay, R = 0, hit = false, markT = 0;
     return skyAdd({
       upd(dt) {
@@ -5468,12 +5581,14 @@
   }
   // 天墜（頭上に三重の魔法陣 → 光の柱。赤い輪の中にいると大きなダメージ）
   const JUDGE_R = 9;
-  function judgeFx(x, z, dmg, w) {
-    const y0 = W.heightAt(x, z);
-    circleFx(new V3(x, y0 + 0.12, z), UP, JUDGE_R * 2.15, '#ff4a3a', w + 0.3, { big: true, spin: 0.4, glow: 0.25, warn: true });
-    circleFx(new V3(x, 26, z), new V3(0, -1, 0), 30, '#ffd86a', w + 0.5, { big: true, spin: 0.5, grow: 0.8 });
-    circleFx(new V3(x, 30, z), new V3(0, -1, 0), 20, '#7ad8ff', w + 0.4, { spin: -0.9, grow: 1.0 });
-    circleFx(new V3(x, 34, z), new V3(0, -1, 0), 11, '#ffffff', w + 0.3, { big: true, spin: 1.6, grow: 1.2 });
+  // 第61版: 魔導王が両腕を 3 回押し上げるたびに、下の段から 1 枚ずつ空の魔法陣が開く（JUDGE_OPEN の時刻）
+  const JUDGE_OPEN = [0.6, 1.15, 1.7];
+  function judgeFx(x, z, dmg, w, srcL, srcR) {
+    const y0 = W.heightAt(x, z), q6 = (s) => [0, 1, 2, 3, 4, 5].map((i) => i * s);
+    circleFx(new V3(x, y0 + 0.12, z), UP, JUDGE_R * 2.15, '#ff4a3a', w + 0.3, { big: true, unfold: true, beats: q6(0.08), spin: 0.4, glow: 0.25, warn: true });
+    circleFx(new V3(x, 26, z), new V3(0, -1, 0), 30, '#ffd86a', w + 0.5, { big: true, unfold: true, delay: JUDGE_OPEN[0], beats: q6(0.09), spin: 0.5, src: srcR });
+    circleFx(new V3(x, 30, z), new V3(0, -1, 0), 20, '#7ad8ff', w + 0.4, { delay: JUDGE_OPEN[1], grow: 0.45, spin: -0.9, src: srcL, tick: 7 });
+    circleFx(new V3(x, 34, z), new V3(0, -1, 0), 11, '#ffffff', w + 0.3, { big: true, unfold: true, delay: JUDGE_OPEN[2], beats: q6(0.06), spin: 1.6, src: srcR });
     const bm = new THREE.MeshBasicMaterial({ color: 0xffe6a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     const cm = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(JUDGE_R, JUDGE_R, 60, 48, 1, true), bm), core = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 60, 24, 1, true), cm);
@@ -5508,51 +5623,84 @@
     const a = new V3(x0, y + 2.5, z0), b = new V3(x1, y + 2.5, z1);
     spaceBreak(a, false, 0.25);
     shardBurst(a, 30, '#9ad8ff', 10, 0.6, 1.0); FX.flash(a, '#9ad8ff', 5, 18, 0.3);
-    circleFx(new V3(x1, W.heightAt(x1, z1) + 0.12, z1), UP, 10, '#7ad8ff', 1.2, { big: true });
+    circleFx(new V3(x1, W.heightAt(x1, z1) + 0.12, z1), UP, 10, '#7ad8ff', 1.2, { big: true, unfold: true, grow: 0.3, rd: 0.2 });
     crackFx(b, camera.position.clone().sub(b).setY(0).normalize(), 7, 0.3, '#ffd86a');
     AU.cast('arcane'); AU.impact('ice', 2.5, ap(b));
   }
+  // 第61版: 魔導王の身ぶり。keys: [[秒, 左腕, 右腕, 胸の反らし, 見上げ], ...]（腕の形は js/monsters3.js の GPOSE）
+  //  魔法陣は、この身ぶりの区切り（腕を上げきる・突き出す）の時刻に開く。どの画面でも同じ表から動く
+  const skyGest = (t, keys) => { if (MG.Monsters && MG.Monsters.gesture) MG.Monsters.gesture(t, keys); };
+  const skyHand = (t, s) => { const v = new V3(); return () => (t.alive && MG.Monsters && MG.Monsters.handPos ? MG.Monsters.handPos(t, s, v) : null); };
+  const skySwing = (t, times, big) => times.forEach((at) => after(at, () => { if (t.alive && AU.boss) AU.boss('swing', ap(t.center), big ? 1 : 0); }));
+  // 大きい魔法陣ほど準備が長く、威力が高い（skylordStep の d と、下の発動の時刻）
+  //  小: 剣の雨 0.85 秒・星の雨 1.3 秒 / 大: 千陣の門 1.85 秒・剣の檻 1.9 秒・天の環 1.7 秒 / 巨大: 天墜 3.1 秒
+  const SKY_PREP = { swords: 0.85, rain: 1.3, gate: 1.85, cage: 1.9, nova: 1.7, nova2: 2.6, judge: 3.1, rift: 1.45, repel: 0.85 };
   // 技を見せる（受け持ちも、仲間の画面も、ここを通る）。p は受け持ちが決めた位置など
   function skyRun(t, k, p) {
     if (!t || !t.alive || !p || typeof p !== 'object') return false;
-    const d = clamp(p.d, 0, 3000), FR = (W.FIELD_R || 120) + 10;
+    const d = clamp(p.d, 0, 3000), FR = (W.FIELD_R || 120) + 10, hL = skyHand(t, 0), hR = skyHand(t, 1);
     t.castNext = k !== 'repel' && k !== 'blink'; t.windup = Math.max(t.windup, 0.7);
     if ((k === 'swords' || k === 'gate') && Array.isArray(p.c) && Array.isArray(p.a)) {
-      const step = clamp(p.w || 0.12, 0.03, 0.3), n = Math.min(40, p.c.length);
-      if (W.fieldDim) W.fieldDim(k === 'gate' ? 0.45 : 0.2, 1.0 + n * step); // 第54版: 技の間はまわりを暗く
-      if (k === 'gate') { const gp = vec(p.g); if (gp) circleFx(gp, t.center.clone().sub(gp).setY(0).normalize().negate(), 16, '#ffd86a', 1.2 + n * step + 0.5, { big: true, spin: 0.6, grow: 0.6 }); }
+      const step = clamp(p.w || 0.12, 0.03, 0.3), n = Math.min(40, p.c.length), gate = k === 'gate', T0 = gate ? SKY_PREP.gate : SKY_PREP.swords, end = T0 + n * step;
+      if (W.fieldDim) W.fieldDim(gate ? 0.45 : 0.2, end + 0.2); // 第54版: 技の間はまわりを暗く
+      if (gate) {
+        // 千陣の門: 両腕を背中の上へ → 後ろの大きな魔法陣が外から 1 層ずつ開く → 左右の腕を交互に突き出すたびに、小さな魔法陣が 4 回に分けて開く
+        skyGest(t, [[0, 'cross', 'cross'], [0.3, 'back', 'back', 0.2, 0.3], [0.85, 'back', 'back', 0.22, 0.32], [1.0, 'fwd', 'high', 0.05, 0.1], [1.22, 'high', 'fwd', 0.05, 0.1], [1.44, 'fwd', 'high', 0.05, 0.1], [1.66, 'high', 'fwd', 0.05, 0.1], [T0, 'fwd', 'fwd'], [end, 'fwd', 'fwd']]);
+        t.holdCast = T0; skySwing(t, [0.95, 1.17, 1.39, 1.61], false);
+        const gp = vec(p.g); if (gp) circleFx(gp, t.center.clone().sub(gp).setY(0).normalize().negate(), 16, '#ffd86a', end + 0.5, { big: true, unfold: true, delay: 0.15, beats: [0, 0.12, 0.24, 0.37, 0.5, 0.63], spin: 0.6, src: hL });
+      } else {
+        // 剣の雨: 右腕を胸の前から振り出し、腕が通るところから順に小さな魔法陣が開く → 指さした先へ剣が飛ぶ
+        skyGest(t, [[0, null, 'cross'], [0.45, null, 'fwdUp', 0.05, 0.1], [T0, null, 'fwd'], [end, null, 'fwd']]);
+        t.holdCast = T0; skySwing(t, [0.3], false);
+      }
+      const per = Math.ceil(n / 4);
       p.c.slice(0, n).forEach((c, i) => {
         const cp = vec(c), tp = vec(p.a[i]) || vec(p.a[0]); if (!cp || !tp) return;
-        const col = SKY_COL[i % 2];
-        circleFx(cp, tp.clone().sub(cp).normalize(), k === 'gate' ? 2.8 : 2.4, col, 1.0 + i * step + 0.5);
-        swordFx(cp, tp, k === 'gate' ? 40 : 34, d, col, 0.85 + i * step);
+        const col = SKY_COL[i % 2], bt = Math.floor(i / per), open = gate ? 1.0 + bt * 0.22 : 0.18 + (i / Math.max(1, n - 1)) * 0.5;
+        circleFx(cp, tp.clone().sub(cp).normalize(), gate ? 2.8 : 2.4, col, T0 + 0.15 + i * step + 0.5, { delay: open, grow: 0.22, src: gate ? (bt % 2 ? hR : hL) : hR, tick: gate && i % per === 0 ? 2 + bt : 0 });
+        swordFx(cp, tp, gate ? 40 : 34, d, col, T0 + i * step);
       });
       AU.cast('arcane'); return true;
     }
     if (k === 'rain' && Array.isArray(p.s)) {
-      p.s.slice(0, 24).forEach((s, i) => { if (!Array.isArray(s)) return; rainFx(clamp(s[0], -FR, FR), clamp(s[1], -FR, FR), 1.3 + i * 0.05, d, SKY_COL[i % 2]); });
+      // 星の雨: 右腕を高くかかげる間に、空の魔法陣が次々に開く → 振り下ろすと剣が落ちる
+      const T0 = SKY_PREP.rain;
+      skyGest(t, [[0, null, 'high'], [0.45, null, 'up', 0.1, 0.35], [1.1, null, 'up', 0.12, 0.35], [T0, null, 'down', -0.08, 0], [T0 + 0.5, null, 'down']]);
+      t.holdCast = T0; skySwing(t, [1.15], false);
+      p.s.slice(0, 24).forEach((s, i) => { if (!Array.isArray(s)) return; rainFx(clamp(s[0], -FR, FR), clamp(s[1], -FR, FR), T0 + i * 0.05, d, SKY_COL[i % 2], 0.2 + i * 0.035, hR); });
       AU.cast('light'); return true;
     }
     if (k === 'cage' && Array.isArray(p.s)) {
+      // 剣の檻: 両腕を大きく広げる間に、足もとの陣が開き、まわりの 12 の魔法陣がぐるりと順に開く → 両手を前で合わせると、剣がいっせいに内へ
+      const T0 = SKY_PREP.cage;
+      skyGest(t, [[0, 'cross', 'cross'], [0.3, 'wide', 'wide', 0.1, 0.15], [1.4, 'wide', 'wide', 0.16, 0.2], [T0, 'fwd', 'fwd', -0.05, 0], [T0 + 0.45, 'fwd', 'fwd']]);
+      t.holdCast = T0; skySwing(t, [0.2, T0 - 0.1], true);
       p.s.slice(0, 4).forEach((s) => {
-        const c = vec(s); if (!c) return; const y0 = W.heightAt(c.x, c.z), N = 12; if (W.fieldDim) W.fieldDim(0.35, 1.8);
-        circleFx(new V3(c.x, y0 + 0.12, c.z), UP, 19, '#ff6a4a', 1.7, { big: true, spin: 0.8, warn: true });
+        const c = vec(s); if (!c) return; const y0 = W.heightAt(c.x, c.z), N = 12; if (W.fieldDim) W.fieldDim(0.35, T0 + 0.4);
+        circleFx(new V3(c.x, y0 + 0.12, c.z), UP, 19, '#ff6a4a', T0 + 0.4, { big: true, unfold: true, beats: [0, 0.1, 0.2, 0.3, 0.42, 0.54], spin: 0.8, warn: true, src: hR });
         for (let i = 0; i < N; i++) {
           const a = (i / N) * Math.PI * 2, cp = new V3(c.x + Math.cos(a) * 9, y0 + (i % 2 ? 3.6 : 1.3), c.z + Math.sin(a) * 9), tp = new V3(c.x, y0 + 1.1, c.z);
-          circleFx(cp, tp.clone().sub(cp).normalize(), 2.2, SKY_COL[i % 2], 1.9 + i * 0.03);
-          swordFx(cp, tp.clone().addScaledVector(tp.clone().sub(cp).normalize(), 6), 44, d, SKY_COL[i % 2], 1.3 + i * 0.03);
+          circleFx(cp, tp.clone().sub(cp).normalize(), 2.2, SKY_COL[i % 2], T0 + 0.6 + i * 0.03, { delay: 0.35 + i * 0.08, grow: 0.22, src: i < N / 2 ? hL : hR, tick: i % 3 === 0 ? 2 + i / 3 : 0 });
+          swordFx(cp, tp.clone().addScaledVector(tp.clone().sub(cp).normalize(), 6), 44, d, SKY_COL[i % 2], T0 + i * 0.03);
         }
       });
       AU.cast('arcane'); return true;
     }
     if (k === 'rift' && Array.isArray(p.l)) {
+      // 空間断裂: 右腕を振り上げ、振り下ろすと同時に割れる
+      skyGest(t, [[0, null, 'up', 0.1, 0.2], [1.2, null, 'up', 0.14, 0.2], [SKY_PREP.rift, null, 'down', -0.12, 0], [SKY_PREP.rift + 0.4, null, 'down']]);
+      t.holdCast = SKY_PREP.rift; skySwing(t, [1.3], true);
       if (W.fieldDim) W.fieldDim(0.4, 1.7);
-      p.l.slice(0, 4).forEach((l) => { if (!Array.isArray(l) || l.length < 4) return; riftFx(clamp(l[0], -FR, FR), clamp(l[1], -FR, FR), clamp(l[2], -FR, FR), clamp(l[3], -FR, FR), d, 1.45); });
+      p.l.slice(0, 4).forEach((l) => { if (!Array.isArray(l) || l.length < 4) return; riftFx(clamp(l[0], -FR, FR), clamp(l[1], -FR, FR), clamp(l[2], -FR, FR), clamp(l[3], -FR, FR), d, SKY_PREP.rift); });
       AU.cast('void'); return true;
     }
     if (k === 'judge' && Array.isArray(p.s)) {
       if (W.fieldDim) W.fieldDim(0.75, 3.3);
       const js = p.s.slice(0, 4).filter(Array.isArray).map((s) => [clamp(s[0], -FR, FR), clamp(s[1], -FR, FR)]);
+      // 天墜: 両腕を広げ、3 回押し上げるたびに空の魔法陣が下の段から開く → 真上にかかげて止まる → 振り下ろすと光の柱が落ちる
+      const [o1, o2, o3] = JUDGE_OPEN;
+      skyGest(t, [[0, 'cross', 'cross'], [0.35, 'wide', 'wide', 0.05, 0.2], [o1, 'high', 'high', 0.12, 0.4], [o1 + 0.35, 'wide', 'wide', 0.1, 0.35], [o2, 'high', 'high', 0.18, 0.5], [o2 + 0.35, 'high', 'high', 0.16, 0.45], [o3, 'up', 'up', 0.26, 0.6], [2.75, 'up', 'up', 0.3, 0.62], [3.1, 'down', 'down', -0.2, -0.1], [3.7, 'down', 'down']]);
+      skySwing(t, [o1 - 0.12, o2 - 0.12, o3 - 0.12], true);
       skyTimeline(t, 'judge', [ // 第56版: 天墜の時間割
         [0, 'ため', () => { if (AU.boss) AU.boss('charge'); swarmMode('gather', 2.75); t.holdCast = 2.9; if (js[0]) skyGaze(t, js[0][0], js[0][1], 3.1); js.forEach(([x, z]) => W.fieldLight({ x, z, r: JUDGE_R * 2.4, c: '#ff3a2a', k: 0.85, life: 3.1, mode: 'grow' })); }],
         [2.75, '静止', () => { swarmMode('still', 0.35); if (AU.boss) AU.boss('still'); }],
@@ -5560,13 +5708,28 @@
         [3.5, '余韻', () => js.forEach(([x, z]) => W.fieldLight({ x, z, r: 16, c: '#ff8a30', k: 0.6, life: 3.5 }))],
         [5.0, '戻す', () => swarmMode('orbit')],
       ]);
-      p.s.slice(0, 4).forEach((s) => { if (!Array.isArray(s)) return; judgeFx(clamp(s[0], -FR, FR), clamp(s[1], -FR, FR), d, 3.1); });
+      p.s.slice(0, 4).forEach((s) => { if (!Array.isArray(s)) return; judgeFx(clamp(s[0], -FR, FR), clamp(s[1], -FR, FR), d, SKY_PREP.judge, hL, hR); });
       AU.cast('light'); if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('天墜', '赤い輪の外へ逃げろ', true);
       return true;
     }
     if (k === 'blink') { blinkFx(clamp(p.x0, -FR, FR), clamp(p.y, -2, 30), clamp(p.z0, -FR, FR), clamp(p.x1, -FR, FR), clamp(p.z1, -FR, FR)); return true; }
-    if (k === 'repel') { repelFx(clamp(p.x, -FR, FR), clamp(p.z, -FR, FR), clamp(p.r, 2, 14), d, 0.85); return true; }
-    if (k === 'nova') { novaFx(clamp(p.x, -FR, FR), clamp(p.z, -FR, FR), d, 1.0); if (p.k === 2) novaFx(clamp(p.x, -FR, FR), clamp(p.z, -FR, FR), d, 1.9); return true; }
+    if (k === 'repel') {
+      // 退けの陣: 胸の前で腕を交差してため、左右へはね広げると弾ける
+      skyGest(t, [[0, 'cross', 'cross'], [0.68, 'cross', 'cross', -0.06, 0], [SKY_PREP.repel, 'side', 'side', 0.1, 0.1], [SKY_PREP.repel + 0.35, 'side', 'side']]);
+      skySwing(t, [0.75], true);
+      repelFx(clamp(p.x, -FR, FR), clamp(p.z, -FR, FR), clamp(p.r, 2, 14), d, SKY_PREP.repel); return true;
+    }
+    if (k === 'nova') {
+      // 天の環: 両腕を横から真上へゆっくり上げる間に、足もとの大きな魔法陣が外から 1 層ずつ開く → 振り下ろすと光の輪が走る（2 回目も同じ）
+      const T1 = SKY_PREP.nova, T2 = SKY_PREP.nova2, two = p.k === 2, x = clamp(p.x, -FR, FR), z = clamp(p.z, -FR, FR);
+      const keys = [[0, 'down', 'down'], [0.3, 'side', 'side'], [0.75, 'wide', 'wide', 0.1, 0.15], [1.3, 'up', 'up', 0.25, 0.4], [1.5, 'up', 'up', 0.28, 0.45], [T1, 'down', 'down', -0.15, -0.1]];
+      if (two) keys.push([T1 + 0.3, 'down', 'down'], [T2 - 0.3, 'up', 'up', 0.25, 0.4], [T2, 'down', 'down', -0.15, -0.1]);
+      keys.push([keys[keys.length - 1][0] + 0.4, 'down', 'down']);
+      skyGest(t, keys); t.holdCast = two ? T2 : T1; skySwing(t, two ? [T1 - 0.12, T2 - 0.12] : [T1 - 0.12], true);
+      novaFx(x, z, d, T1, { unfold: true, delay: 0.05, beats: [0, 0.24, 0.48, 0.72, 0.96, 1.2], rd: 0.3, spin: 0.5, life: (two ? T2 : T1) + 0.3, src: hL });
+      if (two) novaFx(x, z, d, T2, false);
+      return true;
+    }
     return false;
   }
   // ======================================================================
@@ -5700,8 +5863,8 @@
       [5.2, '戻す', () => swarmMode('orbit')],
     ]);
     if (W.fieldDim) W.fieldDim(0.55, 4.2);
-    circleFx(new V3(t.pos.x, 22, t.pos.z), new V3(0, -1, 0), 34, '#ffd86a', 4.6, { big: true, spin: 0.35, grow: 1.4 });
-    circleFx(new V3(t.pos.x, 23, t.pos.z), new V3(0, -1, 0), 20, '#7ad8ff', 4.4, { spin: -0.8, grow: 1.6 });
+    circleFx(new V3(t.pos.x, 22, t.pos.z), new V3(0, -1, 0), 34, '#ffd86a', 4.6, { big: true, unfold: true, spin: 0.35, grow: 1.5, rd: 0.45 });
+    circleFx(new V3(t.pos.x, 23, t.pos.z), new V3(0, -1, 0), 20, '#7ad8ff', 4.4, { spin: -0.8, delay: 1.6, grow: 0.6 });
     after(0.3, () => { if (t.alive) spaceBreak(new V3(t.pos.x, 21, t.pos.z), true, 3.6); });
   }
   // 段階（HP の割合で決める。上がるだけ）
@@ -5718,7 +5881,7 @@
     const c = t.center.clone(), gy = W.heightAt(t.pos.x, t.pos.z);
     FX.flash(c, '#ffd86a', 10, 50, 0.5); FX.ring(new V3(t.pos.x, gy + 0.2, t.pos.z), '#ffd86a', 1, 22, 0.8);
     FX.emit(c, { count: 200, c1: '#ffd86a', c2: '#7ad8ff', speed: 14, up: 3, life: 1.1, size: 0.6, drag: 2 });
-    circleFx(new V3(t.pos.x, gy + 0.15, t.pos.z), UP, 26, '#ffd86a', 2.8, { big: true, spin: 0.7 });
+    circleFx(new V3(t.pos.x, gy + 0.15, t.pos.z), UP, 26, '#ffd86a', 2.8, { big: true, unfold: true, grow: 0.35, rd: 0.2, spin: 0.7 });
     spaceBreak(c, true, 0.7); if (W.fieldDim) W.fieldDim(0.7, 1.6);
     if (AU.boss) AU.boss('phase', ap(c), want); else AU.secret(); st.shake = Math.max(st.shake, 0.7);
     if (W.fieldMark) W.fieldMark(t.pos, 14, 'flat', 1);
@@ -5792,24 +5955,24 @@
               const qc = tgt(i); a.push(arr(new V3(qc.x + rand(-2.2, 2.2), qc.y - 0.3, qc.z + rand(-2.2, 2.2))));
             }
             const back = new V3(Math.sin(t.yaw + Math.PI), 0, Math.cos(t.yaw + Math.PI));
-            Object.assign(P, { c, a, g: arr(new V3(t.pos.x + back.x * 5, t.pos.y + 8, t.pos.z + back.z * 5)), d: Math.round(dmg * 0.42), w: 0.07 }); S.cd = 2.6;
+            Object.assign(P, { c, a, g: arr(new V3(t.pos.x + back.x * 5, t.pos.y + 8, t.pos.z + back.z * 5)), d: Math.round(dmg * 0.5), w: 0.07 }); S.cd = 3.4; // 第61版: 大きい魔法陣は準備が長いぶん強い（0.42 → 0.5）
           } else if (k === 'rain') {
             const s = []; pl.forEach((q) => { s.push([+(q.center.x).toFixed(2), +(q.center.z).toFixed(2)]); for (let i = 0; i < (t.skPh === 3 ? 5 : 4); i++) { const an = rand(0, Math.PI * 2), r = rand(2.5, 8); s.push([+(q.center.x + Math.cos(an) * r).toFixed(2), +(q.center.z + Math.sin(an) * r).toFixed(2)]); } });
             Object.assign(P, { s: s.slice(0, 24), d: Math.round(dmg * 1.0) }); S.cd = 1.9;
           } else if (k === 'cage') {
-            Object.assign(P, { s: pl.slice(0, 4).map((q) => arr(q.center)), d: Math.round(dmg * 0.5) }); S.cd = 2.0;
+            Object.assign(P, { s: pl.slice(0, 4).map((q) => arr(q.center)), d: Math.round(dmg * 0.65) }); S.cd = 2.6; // 第61版: 0.5 → 0.65
           } else if (k === 'rift') {
             const l = pl.slice(0, 4).map((q) => { const an = rand(0, Math.PI), h = 17, ox = rand(-1, 1), oz = rand(-1, 1); return [q.center.x + ox - Math.cos(an) * h, q.center.z + oz - Math.sin(an) * h, q.center.x + ox + Math.cos(an) * h, q.center.z + oz + Math.sin(an) * h].map((v) => +v.toFixed(2)); });
             Object.assign(P, { l, d: Math.round(dmg * 1.3) }); S.cd = 2.0;
           } else if (k === 'judge') {
-            Object.assign(P, { s: pl.slice(0, 4).map((q) => [+(q.center.x).toFixed(2), +(q.center.z).toFixed(2)]), d: Math.round(dmg * 2.2) }); S.cd = 4.0; S.judgeT = 14;
+            Object.assign(P, { s: pl.slice(0, 4).map((q) => [+(q.center.x).toFixed(2), +(q.center.z).toFixed(2)]), d: Math.round(dmg * 2.6) }); S.cd = 4.0; S.judgeT = 14; // 第61版: 2.2 → 2.6
           } else if (k === 'blink') {
             const an = rand(0, Math.PI * 2), R = rand(13, 17), lim2 = (W.FIELD_R || 120) - 10;
             let x1 = goal.x + Math.cos(an) * R, z1 = goal.z + Math.sin(an) * R; const r1 = Math.hypot(x1, z1); if (r1 > lim2) { x1 *= lim2 / r1; z1 *= lim2 / r1; }
             Object.assign(P, { x0: +t.pos.x.toFixed(2), z0: +t.pos.z.toFixed(2), y: +t.pos.y.toFixed(2), x1: +x1.toFixed(2), z1: +z1.toFixed(2) });
             t.pos.x = x1; t.pos.z = z1; S.cd = 1.0; S.blinkCd = t.skPh === 3 ? 3 : 5;
           } else if (k === 'repel') { Object.assign(P, { x: +t.pos.x.toFixed(2), z: +t.pos.z.toFixed(2), r: 9, d: Math.round(dmg * 1.0) }); S.cd = 1.3; }
-          else if (k === 'nova') { Object.assign(P, { x: +t.pos.x.toFixed(2), z: +t.pos.z.toFixed(2), d: Math.round(dmg * 1.1), k: 2 }); S.cd = 2.4; }
+          else if (k === 'nova') { Object.assign(P, { x: +t.pos.x.toFixed(2), z: +t.pos.z.toFixed(2), d: Math.round(dmg * 1.4), k: 2 }); S.cd = 3.2; } // 第61版: 1.1 → 1.4
           skyRun(t, k, P);
           coSend({ t: 'bsk', i: t.id, k, p: P });
         }
@@ -6512,6 +6675,11 @@
     warns: () => SKY.warns.map((w) => +w.material.opacity.toFixed(2)),
     moth: () => ({ shield: MOTH.shield, active: MOTH.until > st.time, blocked: MOTH.blocked }),
     fieldBegin: () => fieldBegin(true),
+    bossObj: () => targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord') || null, // 第61版: 確認用（骨の動きを調べる）
+    skyCircles: () => SKY.circles.map((c) => Object.assign({}, c)), // 第61版: 出ている魔法陣の、層の開き方
+    gest: () => { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); return t && t.gest ? { e: +t.gest.e.toFixed(2), n: t.gest.keys.length, end: t.gest.keys[t.gest.keys.length - 1][0], w: t.gestS ? +t.gestS.w.toFixed(2) : 0 } : null; },
+    hands: () => { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t) return null; const a = MG.Monsters.handPos(t, 0, new V3()), b = MG.Monsters.handPos(t, 1, new V3()); return { L: [a.x - t.pos.x, a.y - t.pos.y, a.z - t.pos.z].map((v) => +v.toFixed(2)), R: [b.x - t.pos.x, b.y - t.pos.y, b.z - t.pos.z].map((v) => +v.toFixed(2)) }; },
+    skyPrep: () => Object.assign({}, SKY_PREP),
     skyHold(on) { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t || !t.sk) return false; t.sk.hold = !!on; return true; }, // 動作確認用: ボスが自分で技を出さないようにする
     bossHp(r) { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t) return false; t.skInv = 0; t.hp = Math.max(1, Math.round(t.maxHp * r)); drawBar(t); return true; },
     scene: () => scene, // 動作確認用（第30版）

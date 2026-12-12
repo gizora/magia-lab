@@ -133,11 +133,13 @@
     P.arms = [-1, 1].map((sd) => { const L = limb(body, sd * 0.42 * S, 2.95 * S, 0, 0.45 * S, 0.42 * S, 0.06 * S, robe, gold); L.a.rotation.z = sd * 0.35; return L; });
     P.light = [[2.88, 0.55], [2.58, -0.25]].map(([y, up]) => { const grp = pivot(body, 0, y * S, -0.16 * S); grp.userData.arms = [-1, 1].map((sd) => { const L = limb(grp, sd * 0.16 * S, 0, 0, 0.62 * S, 0.58 * S, 0.075 * S, light, light); L.a.rotation.z = sd * (1.57 - up); L.b.rotation.x = -0.6; return L; }); grp.scale.setScalar(0.001); return grp; });
     P.lightK = [0, 0];
+    Object.defineProperty(P, 'gr', { value: { L: [P.arms[1].a, P.arms[1].b, P.arms[1].end], R: [P.arms[0].a, P.arms[0].b, P.arms[0].end], chest: null, head: P.head }, enumerable: false }); // 第61版: 身ぶりで動かす部品
   }, function (t, o) {
     const P = t.parts, tm = o.time + o.phase, strike = o.k > 0 ? Math.sin(o.k * Math.PI) : 0, dt = Math.min(0.1, o.dt || 0);
     P.body.position.y = Math.sin(tm * 1.3) * 0.12;
     P.halo.rotation.z += dt * 1.2;
-    P.arms.forEach((a, i) => { a.a.rotation.x = -0.3 - strike * 1.5 + Math.sin(tm + i) * 0.08; });
+    P.arms.forEach((a, i) => { a.a.rotation.set(-0.3 - strike * 1.5 + Math.sin(tm + i) * 0.08, 0, (i ? 1 : -1) * 0.35); a.b.rotation.set(0, 0, 0); }); // 第61版: 身ぶりで回した分を毎回もとに戻す
+    P.head.rotation.set(0, 0, 0);
     const n = t.armsN || 2;
     P.light.forEach((grp, i) => { const want = n >= (i ? 6 : 4) ? 1 : 0; P.lightK[i] += (want - P.lightK[i]) * Math.min(1, dt * 2.5); grp.scale.setScalar(Math.max(0.001, P.lightK[i])); grp.userData.arms.forEach((L, j) => { L.a.rotation.x = -strike * 1.2 + Math.sin(tm * 1.4 + i + j) * 0.15; }); });
   });
@@ -162,6 +164,85 @@
     // 第52版: 天の魔導王。halo: 光輪（骨 halo）を回す速さ。arms: 背中の光の腕（骨 arm2root* / arm3root*）を t.armsN に合わせて見せる。glass: 半透明に光らせる材質の名前
     skylord: { scale: 1.45, idle: 'idle', move: 'run', moveRef: 3.4, halo: 1.2, arms: true, glass: '光の腕', glows: [{ bone: 'chest', color: '#7ad8ff', size: 1.1, pos: [0, 2.8, 0.3] }, { bone: 'head', color: '#7ad8ff', size: 0.5, pos: [0, 3.47, 0.22] }, { bone: 'head', color: '#ffd36a', size: 0.4, pos: [0, 3.34, 0.2] }] },
     iceking: { scale: 1.15, idle: 'idle', move: 'run', moveRef: 2.8, glows: [{ bone: 'head', color: '#8ae0ff', size: 0.3, pos: [0, 2.36, 0.21] }, { bone: 'head', color: '#8ae0ff', size: 0.9, pos: [0, 2.7, 0.1] }, { bone: 'handR', color: '#8ae0ff', size: 0.9, pos: [-0.56, 0.42, 0.39] }] }, // 第50版: 目・王冠・大剣
+  };
+  // ======================================================================
+  //  第61版: 天の魔導王の身ぶり。腕の動きに合わせて魔法陣が開く（どの時刻に何が開くかは js/game.js の skyRun が決める）
+  //  t.gest = { e: 経過秒, keys: [[秒, 左腕, 右腕, 反らし, 見上げ], ...] }。腕は下の GPOSE の名前（null は元の動きのまま）
+  //  腕の形は「上腕の向き・前腕の向き」で、顔の向きの座標（+x 左・+y 上・+z 前）。右腕は左右を反転して使う
+  //  骨の軸には頼らず、付け根 → 次の関節の線を、ねらう向きへ回す（Blender のモデルも、読み込む前の手作りの形も同じ）
+  // ======================================================================
+  const GPOSE = {
+    up: [[0.3, 1, 0.12], [0.12, 1, 0.3]], // 真上へかかげる
+    high: [[0.6, 0.8, 0.25], [0.35, 1, 0.35]], // ななめ上へ
+    wide: [[0.95, 0.4, 0.25], [0.7, 0.75, 0.4]], // 大きく広げる
+    fwd: [[0.2, 0.12, 1], [0.05, 0.1, 1]], // 前へ突き出す
+    fwdUp: [[0.25, 0.5, 1], [0.1, 0.65, 1]], // 前の上へ
+    down: [[0.3, -0.65, 0.7], [0.1, -0.85, 0.5]], // 振り下ろす
+    side: [[1, 0.05, 0.2], [1, 0.12, 0.45]], // 横へ
+    cross: [[-0.25, 0.1, 0.9], [-0.9, 0.25, 0.3]], // 胸の前で交差（ためる）
+    back: [[0.55, 0.8, -0.5], [0.3, 1, -0.4]], // 背中の上へ（後ろの門を開く）
+    hold: [[0.45, -0.35, 0.6], [-0.15, 0.45, 1]], // 胸の前で光を抱える
+  };
+  const GS = { arm: [{ u: new THREE.Vector3(), f: new THREE.Vector3(), w: 0 }, { u: new THREE.Vector3(), f: new THREE.Vector3(), w: 0 }], lean: 0, look: 0, w: 0 };
+  const _ga = new THREE.Vector3(), _gb = new THREE.Vector3(), _gd = new THREE.Vector3(), _gqw = new THREE.Quaternion(), _gqp = new THREE.Quaternion(), _gqd = new THREE.Quaternion(), _gqi = new THREE.Quaternion(), _gqf = new THREE.Quaternion();
+  const AX_X = new THREE.Vector3(1, 0, 0);
+  // 時刻を進め、いまの形を GS に入れて返す（身ぶりがなければ null）
+  function gestTick(t, dt) {
+    const G = t.gest; if (!G || !G.keys || !G.keys.length) return null;
+    G.e += Math.min(0.1, Math.max(0, dt || 0));
+    const K = G.keys, e = G.e, last = K[K.length - 1][0];
+    if (e > last + 0.5) { t.gest = null; return null; }
+    let i = 0; while (i < K.length - 1 && K[i + 1][0] <= e) i++;
+    const A = K[i], B = K[Math.min(K.length - 1, i + 1)];
+    let u = B === A || B[0] <= A[0] ? 1 : Math.min(1, Math.max(0, (e - A[0]) / (B[0] - A[0])));
+    u = u * u * (3 - 2 * u);
+    const fade = Math.min(1, e / 0.15) * Math.min(1, Math.max(0, 1 - (e - last) / 0.5));
+    for (let s = 0; s < 2; s++) {
+      let pa = A[1 + s], pb = B[1 + s]; const wa = pa ? 1 : 0, wb = pb ? 1 : 0; const q = GS.arm[s];
+      pa = pa || pb; pb = pb || pa;
+      if (!pa || !GPOSE[pa] || !GPOSE[pb]) { q.w = 0; continue; }
+      q.w = (wa + (wb - wa) * u) * fade;
+      const ga = GPOSE[pa], gb = GPOSE[pb], mx = s ? -1 : 1;
+      q.u.set(ga[0][0] + (gb[0][0] - ga[0][0]) * u, ga[0][1] + (gb[0][1] - ga[0][1]) * u, ga[0][2] + (gb[0][2] - ga[0][2]) * u); q.u.x *= mx;
+      q.f.set(ga[1][0] + (gb[1][0] - ga[1][0]) * u, ga[1][1] + (gb[1][1] - ga[1][1]) * u, ga[1][2] + (gb[1][2] - ga[1][2]) * u); q.f.x *= mx;
+    }
+    GS.lean = ((A[3] || 0) + ((B[3] || 0) - (A[3] || 0)) * u) * fade;
+    GS.look = ((A[4] || 0) + ((B[4] || 0) - (A[4] || 0)) * u) * fade;
+    GS.w = fade;
+    return GS;
+  }
+  // node → child の線が、顔の座標の dir を向くように回す（w: 混ぜる割合）
+  function aimTo(node, child, dir, w, qFace) {
+    if (!node || !child || !node.parent || w <= 0.001) return;
+    node.getWorldPosition(_ga); child.getWorldPosition(_gb); _gb.sub(_ga);
+    if (_gb.lengthSq() < 1e-10) return; _gb.normalize();
+    _gd.copy(dir).normalize().applyQuaternion(qFace);
+    _gqd.setFromUnitVectors(_gb, _gd); _gqi.identity().slerp(_gqd, w);
+    node.getWorldQuaternion(_gqw).premultiply(_gqi);
+    node.parent.getWorldQuaternion(_gqp); node.quaternion.copy(_gqp.invert().multiply(_gqw)); node.updateMatrixWorld(true);
+  }
+  // 顔の座標の軸のまわりに回す（胸を反らす・顔を上げる）
+  function tiltBy(node, axis, ang, qFace) {
+    if (!node || !node.parent || Math.abs(ang) < 1e-4) return;
+    _gd.copy(axis).applyQuaternion(qFace); _gqi.setFromAxisAngle(_gd, ang);
+    node.getWorldQuaternion(_gqw).premultiply(_gqi);
+    node.parent.getWorldQuaternion(_gqp); node.quaternion.copy(_gqp.invert().multiply(_gqw)); node.updateMatrixWorld(true);
+  }
+  // R = { L: [上腕, 前腕, 手], R: [...], chest, head }
+  function gestApply(t, S, R) {
+    if (!S || !R) return;
+    t.face.getWorldQuaternion(_gqf);
+    tiltBy(R.chest, AX_X, -S.lean, _gqf);
+    tiltBy(R.head, AX_X, -S.look, _gqf);
+    [R.L, R.R].forEach((b, s) => { const q = S.arm[s]; if (!b || q.w <= 0.001) return; aimTo(b[0], b[1], q.u, q.w, _gqf); aimTo(b[1], b[2], q.f, q.w, _gqf); });
+  }
+  // 身ぶりを始める（どの画面でも同じ時刻の表から動く）
+  MON.gesture = function (t, keys) { t.gest = keys && keys.length ? { e: 0, keys } : null; };
+  // 手の位置（光の糸の出どころ）。side 0: 左手 / 1: 右手。しばらく描かれていない（骨が止まっている）ときは、体の位置から見積もる
+  MON.handPos = function (t, side, out) {
+    const P = t.parts, R = P && P.gr;
+    if (R && R[side ? 'R' : 'L'] && R[side ? 'R' : 'L'][2] && (!P.glb || performance.now() - P.seenT < 300)) return R[side ? 'R' : 'L'][2].getWorldPosition(out);
+    out.set(side ? -0.9 : 0.9, 0.6, 0.5).applyAxisAngle(_gd.set(0, 1, 0), t.yaw || 0); return out.add(t.center);
   };
   const GLB_PEAK = { attack: 0.65, cast: 0.75 }; // 攻撃のため（o.k 0→1）が終わる時点の、動きの中の時刻（振り下ろす・突き出す）
   function glbBuild(kind, std, g, P) {
@@ -193,6 +274,7 @@
     if (C.orbit && M.bones.orbit) { P.orbitBone = M.bones.orbit; P.orbitQ = M.bones.orbit.quaternion.clone(); P.orbitA = Math.random() * 6; }
     if (C.halo && M.bones.halo) { P.orbitBone = M.bones.halo; P.orbitQ = M.bones.halo.quaternion.clone(); P.orbitA = 0; } // 第52版: 光輪も同じ仕組みで回す（骨の軸が前後を向いている）
     if (C.arms) { P.armBones = [2, 3].map((n) => ['L', 'R'].map((s) => M.bones['arm' + n + 'root' + s]).filter(Boolean)); P.lightK = [0, 0]; }
+    if (C.arms && M.bones.upperarmL && M.bones.upperarmR) Object.defineProperty(P, 'gr', { value: { L: ['upperarmL', 'forearmL', 'handL'].map((n) => M.bones[n]), R: ['upperarmR', 'forearmR', 'handR'].map((n) => M.bones[n]), chest: M.bones.chest, head: M.bones.head }, enumerable: false }); // 第61版: 身ぶりで動かす骨
     // 壁の向こうか調べる点: 形を包む球の、まん中・左右・前後・上（球は js/model-glb.js で決めている）
     const sph = M.meshes[0].geometry.boundingSphere, c = sph.center, r = sph.radius * 0.6;
     P.losMesh = M.meshes[0];
@@ -230,7 +312,8 @@
     P.skip += dt;
     if (P.camD > 30 && !P.odd) { P.odd = true; return; }
     P.odd = false; P.mixer.update(P.skip);
-    if (P.orbitBone) { P.orbitA += P.skip * (C.orbit || C.halo) * (1 + P.w * 2); P.orbitBone.quaternion.copy(P.orbitQ).multiply(_q.setFromAxisAngle(UP, P.orbitA)); }
+    if (P.gr && t.gestS) gestApply(t, t.gestS, P.gr); // 第61版: 動きの上に身ぶりを重ねる
+    if (P.orbitBone) { P.orbitA += P.skip * (C.orbit || C.halo) * (1 + P.w * 2 + (t.gestS ? t.gestS.w * 2.5 : 0)); P.orbitBone.quaternion.copy(P.orbitQ).multiply(_q.setFromAxisAngle(UP, P.orbitA)); }
     if (P.armBones) { const n = t.armsN || 2; P.armBones.forEach((bs, i) => { const want = n >= (i ? 6 : 4) ? 1 : 0; P.lightK[i] += (want - P.lightK[i]) * Math.min(1, P.skip * 2.5); const k = Math.max(0.001, P.lightK[i]); bs.forEach((b) => b.scale.setScalar(k)); }); }
     P.skip = 0;
     const tm = o.time + o.phase;
@@ -430,6 +513,10 @@
     MON.register(kind, function (std, g, P) {
       if (MG.ModelGLB && MG.ModelGLB.has(kind) && THREE.AnimationMixer) return glbBuild(kind, std, g, P);
       return proc.build(std, g, P);
-    }, function (t, o) { return t.parts.glb ? glbAnim(t, o) : proc.anim(t, o); });
+    }, function (t, o) {
+      t.gestS = t.gest ? gestTick(t, o.dt) : null; // 第61版: 身ぶり（天の魔導王）
+      if (t.parts.glb) return glbAnim(t, o);
+      const r = proc.anim(t, o); if (t.parts.gr && t.gestS) gestApply(t, t.gestS, t.parts.gr); return r;
+    });
   }
 })();
