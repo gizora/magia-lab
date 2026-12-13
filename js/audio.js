@@ -1125,23 +1125,29 @@
     if (ambi.bus) return;
     ambi.bus = ctx.createGain(); ambi.bus.gain.value = ambi.vol; ambi.bus.connect(ambBus);
     ambi.meter = ctx.createAnalyser(); ambi.meter.fftSize = 2048; ambi.bus.connect(ambi.meter);
-    const loop = (buf, type, f, q, panHz, rate) => {
+    // 第62版: 風の音を作り直した（前は 3 秒のノイズのくり返しで、同じ模様とつなぎ目の音が聞こえて機械のようだった）
+    //  つなぎ目のない長いノイズ（ピンク 11.3 秒・白 7.7 秒。長さをずらして、模様がそろわないようにする）を、
+    //  2 つの帯の風・低い吹きつけ・草のそよぎに分け、強さ・高さ・左右を 0.2 秒ごとにばらばらに揺らす（envTick）
+    const seam = (N, F, gen) => { const d = new Float32Array(N + F); for (let i = 0; i < N + F; i++) d[i] = gen(); const buf = ctx.createBuffer(1, N, ctx.sampleRate), o = buf.getChannelData(0); for (let i = 0; i < N; i++) o[i] = i < F ? d[i] * (i / F) + d[N + i] * (1 - i / F) : d[i]; return buf; };
+    const SR = ctx.sampleRate;
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    ambi.pink = seam(Math.round(SR * 11.3), Math.round(SR * 0.5), () => { const w = Math.random() * 2 - 1; b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852; b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898; const v = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362; b6 = w * 0.115926; return v * 0.2; });
+    ambi.white = seam(Math.round(SR * 7.7), Math.round(SR * 0.3), () => Math.random() * 2 - 1);
+    const loop = (buf, type, f, q, rate) => {
       const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.playbackRate.value = rate || 1;
       const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
       const g = ctx.createGain(); g.gain.value = 0;
       src.connect(fl); fl.connect(g);
-      let out = g;
-      if (panHz && ctx.createStereoPanner) { // 左右にゆっくり流れる
-        const p = ctx.createStereoPanner(), l = ctx.createOscillator(), lg = ctx.createGain();
-        l.frequency.value = panHz; lg.gain.value = 0.6; l.connect(lg); lg.connect(p.pan); l.start(); g.connect(p); out = p;
-      }
-      out.connect(ambi.bus); src.start(0, Math.random() * 2);
-      return { g, f: fl };
+      let out = g, pn = null;
+      if (ctx.createStereoPanner) { pn = ctx.createStereoPanner(); g.connect(pn); out = pn; }
+      out.connect(ambi.bus); src.start(0, Math.random() * buf.duration);
+      return { g, f: fl, p: pn };
     };
-    ambi.wind = loop(white, 'bandpass', 500, 0.9, 0.05, 0.93);
-    ambi.wind2 = loop(brown, 'lowpass', 300, 0.5, 0, 0.87);
-    ambi.rustle = loop(white, 'highpass', 3500, 0.4, 0.13, 1.07);
-    ambi.rumble = loop(brown, 'lowpass', 120, 0.7, 0, 0.8);
+    ambi.wind = loop(ambi.pink, 'bandpass', 500, 0.7, 0.97);
+    ambi.wind2 = loop(ambi.pink, 'bandpass', 900, 1.1, 0.83);
+    ambi.low = loop(ambi.pink, 'lowpass', 160, 0.6, 0.71);
+    ambi.rustle = loop(ambi.white, 'highpass', 2600, 0.5, 1.0);
+    ambi.rumble = loop(ambi.pink, 'lowpass', 120, 0.7, 0.8);
   }
   // ときどき鳴る音の出口（左右の位置・大きさ・響き）
   function envDest(pan, vol, rev) {
@@ -1177,14 +1183,25 @@
     const sc = envScene(), P = ENV[sc] || ENV.practice, t = ctx.currentTime, dt = Math.max(0, Math.min(1, t - (ambi.lastT || t))); // 実際に過ぎた時間（タイマーが遅れても回数が減らない）
     ambi.lastT = t;
     const night = sc === 'field' || sc === 'boss' ? true : sc === 'dawn' ? false : bgm.mood > 0.5;
-    // 風: ゆっくり強くなったり弱くなったりする（ときどき突風）
-    if (Math.random() < 0.06) ambi.gustTo = Math.pow(Math.random(), 1.5) * 1.6 + 0.2;
-    ambi.gust += (ambi.gustTo - ambi.gust) * 0.08;
-    ambi.wf += (P.wf[0] + (P.wf[1] - P.wf[0]) * Math.min(1, ambi.gust / 1.6) - ambi.wf) * 0.1;
-    const set = (n, v) => n.g.gain.setTargetAtTime(v, t, 0.6);
-    set(ambi.wind, P.wind * ambi.gust); ambi.wind.f.frequency.setTargetAtTime(ambi.wf, t, 0.8); ambi.wind.f.Q.value = P.q || 0.9;
-    set(ambi.wind2, P.wind * 0.8 * ambi.gust);
-    set(ambi.rustle, P.rustle * (0.3 + ambi.gust));
+    // 風: 数秒かけて強まったり、ほとんど止んだり（なぎ）する大きな波に、0.2 秒ごとの小さなゆらぎを重ねる（第62版）
+    if (Math.random() < 0.035) ambi.gustTo = Math.random() < 0.25 ? 0.05 + Math.random() * 0.15 : 0.4 + Math.pow(Math.random(), 1.4) * 1.3;
+    ambi.gust += (ambi.gustTo - ambi.gust) * (ambi.gustTo > ambi.gust ? 0.07 : 0.04);
+    const gk = Math.min(1, ambi.gust / 1.6), r = Math.random;
+    ambi.wf += (P.wf[0] + (P.wf[1] - P.wf[0]) * gk - ambi.wf) * 0.08;
+    const set = (n, v, tau) => n.g.gain.setTargetAtTime(v, t, tau || 0.6);
+    const fl = 0.7 + r() * 0.6; // 小さなゆらぎ（2 つの帯は別々に揺れる）
+    set(ambi.wind, P.wind * ambi.gust * fl, 0.35);
+    set(ambi.wind2, P.wind * 0.55 * ambi.gust * gk * (0.5 + r() * 1.0), 0.3);
+    ambi.wind.f.frequency.setTargetAtTime(ambi.wf * (0.85 + r() * 0.3), t, 0.7); ambi.wind.f.Q.value = (P.q || 0.9) * 0.8;
+    ambi.wind2.f.frequency.setTargetAtTime(ambi.wf * (1.6 + r() * 0.6), t, 0.5);
+    set(ambi.low, P.wind * 0.9 * ambi.gust * ambi.gust * (0.6 + r() * 0.8), 0.25); // 強い風のときだけ、低く吹きつける
+    if (r() < 0.08) { ambi.panTo = (r() * 2 - 1) * 0.6; } // 風の来る向きが、ときどき変わる
+    ambi.pan = (ambi.pan || 0) + ((ambi.panTo || 0) - (ambi.pan || 0)) * 0.05;
+    [[ambi.wind, 1], [ambi.wind2, -0.7], [ambi.low, 0.4]].forEach(([n, k]) => { if (n.p) n.p.pan.setTargetAtTime(Math.max(-1, Math.min(1, ambi.pan * k)), t, 0.6); });
+    // 草のそよぎ: 風が強いときに、さわさわと途切れながら鳴る（ずっと同じシャーではなく）
+    set(ambi.rustle, P.rustle * (0.15 + ambi.gust) * (r() < 0.55 ? 0.4 + r() * 1.1 : 0.12), 0.12);
+    if (ambi.rustle.p) ambi.rustle.p.pan.setTargetAtTime(r() * 1.4 - 0.7, t, 0.3);
+    ambi.rustle.f.frequency.setTargetAtTime(2200 + r() * 1800, t, 0.2);
     set(ambi.rumble, P.rumble);
     if (!enabled || ambi.vol <= 0.001) return;
     Object.keys(P.ev).forEach((k) => { const r = P.ev[k][night ? 1 : 0]; if (r > 0 && Math.random() < 1 - Math.exp(-r * dt)) { ENV_EV[k](); ambi.count[k] = (ambi.count[k] || 0) + 1; } });
@@ -1192,6 +1209,7 @@
   function envStart() { envNodes(); if (!ambi.on) { ambi.on = true; clearInterval(ambi.timer); ambi.timer = setInterval(envTick, 200); } }
   API.setEnvVolume = function (v) { ambi.vol = Math.max(0, Math.min(1, +v || 0)); if (ambi.bus) ambi.bus.gain.setTargetAtTime(ambi.vol, ctx.currentTime, 0.2); };
   API.envInfo = () => ({ on: ambi.on, vol: ambi.vol, scene: envScene(), count: Object.assign({}, ambi.count), wind: ambi.wind ? Math.round(ambi.wind.g.gain.value * 1000) / 1000 : 0, rustle: ambi.rustle ? Math.round(ambi.rustle.g.gain.value * 1000) / 1000 : 0, rumble: ambi.rumble ? Math.round(ambi.rumble.g.gain.value * 1000) / 1000 : 0 });
+  API.envSeam = () => { if (!ambi.pink) return null; const j = (b) => { const d = b.getChannelData(0); let m = 0; for (let i = 1; i < 20000; i++) m += Math.abs(d[i] - d[i - 1]); return { len: +(b.duration).toFixed(1), seam: +Math.abs(d[0] - d[d.length - 1]).toFixed(4), avg: +(m / 20000).toFixed(4) }; }; return { pink: j(ambi.pink), white: j(ambi.white) }; }; // 動作確認用: つなぎ目の段差（ふだんの隣どうしの差と比べる）
   API.envPlay = (k) => (ready() && ambi.bus && ENV_EV[k] ? (ENV_EV[k](), true) : false); // 動作確認用
 
   // ---- 天の魔導王の戦いの音（第59版）。演出の時間割（ため・静止・着弾・段階・討伐）に合わせて鳴らす ----
