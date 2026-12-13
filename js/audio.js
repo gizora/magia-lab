@@ -1232,6 +1232,22 @@
       tone({ f0: 90, f1: 55, dur: 0.25, vol: 0.12 * b, attack: 0.03, dest: d });
       return;
     }
+    if (ev === 'deflect') { // 第63版: 遠くからの魔法を光の腕が払う（ガラスをはじく高い音）
+      if (!throttle('bossDeflect', 300)) return;
+      const d = bus(ap || null, 0.6); tone({ f0: 2093, f1: 1568, dur: 0.25, vol: 0.06, attack: 0.003, dest: d }); tone({ f0: 3136, dur: 0.18, vol: 0.03, attack: 0.003, dest: d }); noise({ type: 'highpass', f0: 3000, dur: 0.12, vol: 0.08, dest: d });
+      return;
+    }
+    if (ev === 'slash') { // 第63版: 光刃（シャキン → 空気を裂く音）
+      const d = bus(ap || null, 0.6);
+      tone({ f0: 2637, f1: 3951, glide: 0.05, dur: 0.35, vol: 0.05, attack: 0.003, dest: d }); tone({ f0: 1319, dur: 0.5, vol: 0.03, attack: 0.003, dest: d });
+      noise({ type: 'bandpass', f0: k ? 900 : 1400, f1: k ? 3500 : 5000, sweep: 0.25, q: 1.5, dur: 0.4, vol: 0.3, attack: 0.02, dest: d });
+      return;
+    }
+    if (ev === 'wardHit') { // 第63版: 結界の壁にはじかれた
+      if (!throttle('bossWardHit', 300)) return;
+      const d = bus(ap || null, 0.6); tone({ f0: 220, f1: 110, dur: 0.3, vol: 0.2, dest: d }); tone({ f0: 1760, dur: 0.4, vol: 0.04, attack: 0.003, dest: d }); noise({ type: 'bandpass', f0: 2000, q: 2, dur: 0.15, vol: 0.15, dest: d });
+      return;
+    }
     bossLog.push(ev); if (bossLog.length > 40) bossLog.shift();
     const d = bus(ap || null, ev === 'warn' ? 0.6 : 0.8);
     if (ev === 'descend') { // 空から降りてくる（約 4 秒）: 吸いこまれる音・低い合唱・せり上がる低音
@@ -1270,6 +1286,14 @@
       if (k >= 3) { noise({ type: 'highpass', f0: 2500, f1: 6000, dur: 1.2, vol: 0.4, delay: 0.75, dist: 3, dest: d }); for (let i = 0; i < 20; i++) tone({ f0: 1800 + Math.random() * 6000, dur: 0.5 + Math.random() * 1.2, vol: 0.03, delay: 0.75 + Math.random() * 0.8, dest: d }); }
     } else if (ev === 'warn') { // 予告の輪が出た: 低い「ドゥン」と、高い警告の音
       tone({ f0: 73, f1: 60, dur: 0.45, vol: 0.3, dest: d }); tone({ f0: 1760, dur: 0.22, vol: 0.035, attack: 0.005, dest: d }); tone({ f0: 1865, dur: 0.22, vol: 0.025, attack: 0.005, delay: 0.11, dest: d });
+    } else if (ev === 'break') { // 第63版: 詠唱崩し（核がガラスのように砕け、低い音が下がっていく）
+      sample('impact_epic', { vol: 0.6, rate: 1.1, dest: d, rev: 0.7 });
+      for (let i = 0; i < 16; i++) tone({ f0: 1500 + Math.random() * 5000, dur: 0.3 + Math.random() * 0.6, vol: 0.035, delay: Math.random() * 0.35, dest: d });
+      tone({ type: 'sawtooth', f0: 330, f1: 55, glide: 1.2, dur: 1.3, vol: 0.06, lp: 1400, dest: d });
+      debris(d, 0.8, 14, 800, 4000, 0.6);
+    } else if (ev === 'ward') { // 第63版: 天の結界の壁が立つ（低い和音と、ぐるりと回る風）
+      [110, 165, 220, 330].forEach((f, i) => tone({ f0: f, dur: 2.2 - i * 0.3, vol: 0.08 - i * 0.012, attack: 0.15, dest: d }));
+      noise({ type: 'bandpass', f0: 300, f1: 1800, sweep: 0.8, q: 1, dur: 1.0, vol: 0.25, attack: 0.3, dest: d });
     } else if (ev === 'victory') { // 討伐: 長調の和音が高らかに鳴り、鈴がこぼれる（そのあと夜明けの曲へ）
       [146.8, 185, 220, 293.7, 370, 440].forEach((f, i) => { tone({ type: 'sawtooth', f0: f, dur: 3.4, vol: 0.032, attack: 0.08 + i * 0.02, lp: 2400, dest: d }); tone({ type: 'sawtooth', f0: f * 1.004, dur: 3.4, vol: 0.026, attack: 0.1, lp: 1800, dest: d }); });
       for (let i = 0; i < 12; i++) tone({ f0: 60 + Math.random() * 8, f1: 50, dur: 0.3, vol: 0.12 + i * 0.02, delay: i * 0.05, dest: d });

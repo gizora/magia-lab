@@ -182,6 +182,8 @@
     cross: [[-0.25, 0.1, 0.9], [-0.9, 0.25, 0.3]], // 胸の前で交差（ためる）
     back: [[0.55, 0.8, -0.5], [0.3, 1, -0.4]], // 背中の上へ（後ろの門を開く）
     hold: [[0.45, -0.35, 0.6], [-0.15, 0.45, 1]], // 胸の前で光を抱える
+    reel: [[0.7, 0.35, -0.6], [0.9, 0.1, -0.2]], // 第63版: よろめいて、腕が後ろへ投げ出される
+    sword: [[0.15, 0.2, 1], [0.0, 0.55, 1]], // 第63版: 光の剣を前に構える
   };
   const GS = { arm: [{ u: new THREE.Vector3(), f: new THREE.Vector3(), w: 0 }, { u: new THREE.Vector3(), f: new THREE.Vector3(), w: 0 }], lean: 0, look: 0, w: 0 };
   const _ga = new THREE.Vector3(), _gb = new THREE.Vector3(), _gd = new THREE.Vector3(), _gqw = new THREE.Quaternion(), _gqp = new THREE.Quaternion(), _gqd = new THREE.Quaternion(), _gqi = new THREE.Quaternion(), _gqf = new THREE.Quaternion();
@@ -236,6 +238,12 @@
     tiltBy(R.head, AX_X, -S.look, _gqf);
     [R.L, R.R].forEach((b, s) => { const q = S.arm[s]; if (!b || q.w <= 0.001) return; aimTo(b[0], b[1], q.u, q.w, _gqf); aimTo(b[1], b[2], q.f, q.w, _gqf); });
   }
+  // 第63版: 前腕と手の位置（手に持つ光の剣の向きに使う）。骨が止まっているときは false
+  MON.armPts = function (t, side, outF, outH) {
+    const P = t.parts, R = P && P.gr, b = R && R[side ? 'R' : 'L'];
+    if (!b || !b[1] || !b[2] || (P.glb && performance.now() - P.seenT >= 300)) return false;
+    b[1].getWorldPosition(outF); b[2].getWorldPosition(outH); return true;
+  };
   // 身ぶりを始める（どの画面でも同じ時刻の表から動く）
   MON.gesture = function (t, keys) { t.gest = keys && keys.length ? { e: 0, keys } : null; };
   // 手の位置（光の糸の出どころ）。side 0: 左手 / 1: 右手。しばらく描かれていない（骨が止まっている）ときは、体の位置から見積もる

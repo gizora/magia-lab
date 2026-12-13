@@ -743,6 +743,7 @@
     if (o.dir) t.lastDir = o.dir.clone();
     let d = dmg * ((spec && spec.mult) || 1);
     if (t.vulnT > 0 || t.netVul) d *= 1.35;
+    if (t.kind === 'skylord') d *= skyHitMul(t, d); // 第63版: 遠くからは払われる・近くなら詠唱の核を削る・よろめき中は 1.5 倍
     let crit = false;
     if (spec && spec.crit && !o.noCrit && Math.random() < spec.crit) { d *= 2.5; crit = true; }
     // 第43版: モンスターの弱点（1.5 倍）と耐性（0.5 倍）
@@ -5255,8 +5256,8 @@
     });
     return SKY.faultTex;
   }
-  const skyAdd = (o) => { SKY.fx.push(o); return o; };
-  function updateSky(dt) { for (let i = SKY.fx.length - 1; i >= 0; i--) { const o = SKY.fx[i]; if (o.upd(dt)) { o.end(); SKY.fx.splice(i, 1); } } }
+  const skyAdd = (o) => { if (SKY.cast && !o.cast) o.cast = SKY.cast; SKY.fx.push(o); return o; }; // 第63版: どの技の演出かの印（詠唱崩しで消す）
+  function updateSky(dt) { for (const q of targets) if (q.stagT > 0) q.stagT -= dt; for (let i = SKY.fx.length - 1; i >= 0; i--) { const o = SKY.fx[i]; if (o.upd(dt)) { o.end(); SKY.fx.splice(i, 1); } } }
   function clearSky() { SKY.fx.forEach((o) => o.end()); SKY.fx.length = 0; }
   // 線分 a→b と点 p の距離
   function segDist(a, b, p) { const ab = b.clone().sub(a), L2 = ab.lengthSq(); const k = L2 > 1e-9 ? Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / L2)) : 0; return a.clone().addScaledVector(ab, k).distanceTo(p); }
@@ -5342,6 +5343,7 @@
     const tip = new V3(), hp = new V3();
     let t = 0, shown = false;
     return skyAdd({
+      fizzle() { if (shown && unfold) shardBurst(pos, Math.min(24, Math.round(size)), color, 6 + size * 0.2, Math.max(0.3, size * 0.03), 0.9); }, // 第63版: 詠唱崩しで割れて消える
       upd(dt) {
         t += dt;
         if (!shown && t >= delay) { // 描き始め
@@ -5445,15 +5447,33 @@
       crackFx(p, new V3(rand(-1, 1), rand(-0.3, 0.3), rand(-1, 1)), big ? rand(5, 9) : rand(3.5, 6), (life || 0.8) + i * 0.025, i % 3 ? '#9ad8ff' : '#ffd86a');
     }
   }
+  // 第63版: 光の剣の形（刃・つば・柄・柄頭）。切っ先が +z。s 倍の大きさ。形は使い回し、材質だけ剣ごとに作る
+  function swordModel(color, s) {
+    if (!SKY.sword) {
+      const L = 1.9, w = 0.095, sh = new THREE.Shape(); sh.moveTo(-w, 0); sh.lineTo(-w * 0.92, L * 0.8); sh.lineTo(0, L); sh.lineTo(w * 0.92, L * 0.8); sh.lineTo(w, 0); sh.lineTo(-w, 0);
+      const blade = new THREE.ExtrudeGeometry(sh, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.022, bevelSize: 0.03, bevelSegments: 1, curveSegments: 1 });
+      blade.translate(0, 0, -0.006); blade.rotateX(Math.PI / 2); blade.translate(0, 0, -0.55); // 刃は z = -0.55 〜 1.35
+      const guard = new THREE.BoxGeometry(0.66, 0.06, 0.1); guard.translate(0, 0, -0.58);
+      const tips = new THREE.OctahedronGeometry(0.055, 0);
+      const grip = new THREE.CylinderGeometry(0.032, 0.036, 0.4, 8); grip.rotateX(Math.PI / 2); grip.translate(0, 0, -0.83);
+      const pommel = new THREE.OctahedronGeometry(0.07, 0); pommel.translate(0, 0, -1.07);
+      SKY.sword = { blade, guard, tips, grip, pommel };
+    }
+    const G = SKY.sword, g = new THREE.Group();
+    const coreM = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const haloM = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false });
+    const goldM = new THREE.MeshBasicMaterial({ color: 0xffe08a });
+    const gripM = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(0.55) });
+    const halo = new THREE.Mesh(G.blade, haloM); halo.scale.set(2.3, 2.6, 1.05); halo.position.z = 0.03;
+    g.add(new THREE.Mesh(G.blade, coreM), halo, new THREE.Mesh(G.guard, goldM), new THREE.Mesh(G.grip, gripM), new THREE.Mesh(G.pommel, goldM));
+    [-1, 1].forEach((sd) => { const m = new THREE.Mesh(G.tips, goldM); m.position.set(sd * 0.36, 0, -0.58); g.add(m); });
+    g.scale.setScalar(s || 1);
+    return { g, haloM, dispose() { [coreM, haloM, goldM, gripM].forEach((m) => m.dispose()); } };
+  }
   // 光の剣（from から to へ飛ぶ。delay 秒後に出る。dmg が 0 なら見た目だけ）
   function swordFx(from, to, speed, dmg, color, delay, onLand) {
-    if (!SKY.blade) { SKY.blade = new THREE.OctahedronGeometry(1, 0); SKY.blade.scale(0.11, 0.045, 1.3); }
-    const g = new THREE.Group();
-    const core = new THREE.Mesh(SKY.blade, new THREE.MeshBasicMaterial({ color: 0xffffff }));
-    const haloM = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false });
-    const halo = new THREE.Mesh(SKY.blade, haloM); halo.scale.set(2.6, 2.6, 1.15);
-    const guardM = new THREE.MeshBasicMaterial({ color: 0xffe08a }), guard = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.07, 0.1), guardM); guard.position.z = -1.05;
-    g.add(core, halo, guard); g.position.copy(from); g.visible = false; scene.add(g);
+    const SM = swordModel(color, 1), g = SM.g;
+    g.position.copy(from); g.visible = false; scene.add(g);
     const dir = to.clone().sub(from); if (dir.lengthSq() < 1e-6) dir.set(0, -1, 0); dir.normalize();
     const vel = dir.clone().multiplyScalar(speed); g.lookAt(from.clone().add(dir));
     let t = -delay;
@@ -5477,7 +5497,7 @@
         }
         return done;
       },
-      end() { scene.remove(g); haloM.dispose(); core.material.dispose(); guardM.dispose(); guard.geometry.dispose(); },
+      end() { scene.remove(g); SM.dispose(); },
     });
   }
   // 星の雨の 1 か所（地面に赤い輪 → 空の魔法陣から剣が落ちて弾ける）
@@ -5627,6 +5647,205 @@
     crackFx(b, camera.position.clone().sub(b).setY(0).normalize(), 7, 0.3, '#ffd86a');
     AU.cast('arcane'); AU.impact('ice', 2.5, ap(b));
   }
+  // ======================================================================
+  //  第63版: 逃げながら撃つだけでは倒せないように
+  //   ・詠唱の核: 大きな魔法陣をためている間、魔導王の両手の間に光る核が出る。近く（25m 以内）から魔法を当てて砕くと、
+  //     技が止まり（詠唱崩し）、魔導王が 3 秒よろめいて受けるダメージが 1.5 倍になる
+  //   ・遠くからの魔法は、光の腕に払われて半分になる（SKY_FAR より遠いとき）
+  //   ・天の結界: 相手のまわりに光の壁の輪。輪の外へ出ようとすると、はじき返されて痛い
+  //   ・光刃: 魔導王が手に光の剣を出して振ると、三日月の斬撃が飛ぶ（横は跳んで、縦は横へよける）
+  // ======================================================================
+  const SKY_FAR = 25, SKY_BIG = { gate: 1, cage: 1, nova: 1, judge: 1.6 }; // 核の固さ（倍）
+  const SKY_STAG = 3.0;
+  // 詠唱の核（cast: その技の印。fire 秒で技が出る＝それまでに砕けば止まる）
+  function skyCore(t, k, cast, fire) {
+    const hp = Math.round(t.maxHp * 0.022 * SKY_BIG[k]), core = { k, cast, hp, dmg: 0, hits: 0, need: k === 'judge' ? 7 : 5, broken: false, until: st.time + fire };
+    const g = new THREE.Group(); scene.add(g);
+    const orbM = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+    const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 1), orbM);
+    const gl = FX.glowSprite('#ffd86a', 3.2); gl.material = gl.material.clone(); gl.material.opacity = 0;
+    const segM = new THREE.MeshBasicMaterial({ color: 0xffe6a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const segs = []; for (let i = 0; i < core.need; i++) { const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), segM); m.scale.set(0.6, 1.6, 0.6); segs.push(m); g.add(m); }
+    g.add(orb, gl);
+    const hL = new V3(), hR = new V3(), fw = new V3();
+    let e = 0;
+    core.pos = g.position; t.core = core;
+    skyAdd({
+      upd(dt) {
+        e += dt;
+        if (core.broken || !t.alive || st.time > core.until) return true;
+        // 両手の間（少し前）に浮かぶ
+        if (MG.Monsters && MG.Monsters.handPos) { MG.Monsters.handPos(t, 0, hL); MG.Monsters.handPos(t, 1, hR); g.position.copy(hL).add(hR).multiplyScalar(0.5); }
+        else g.position.copy(t.center);
+        fw.set(Math.sin(t.yaw), 0, Math.cos(t.yaw)); g.position.addScaledVector(fw, 0.7);
+        const a = Math.min(1, e / 0.3), left = core.need - core.hits, pulse = 0.85 + 0.15 * Math.sin(e * 14);
+        orbM.opacity = a * 0.95; gl.material.opacity = a * 0.7 * pulse; orb.scale.setScalar((0.8 + 0.25 * (1 - core.dmg / core.hp)) * pulse);
+        orbM.color.setRGB(1, 0.9 - 0.4 * Math.min(1, core.dmg / core.hp), 0.6 - 0.4 * Math.min(1, core.dmg / core.hp));
+        segs.forEach((m, i) => { m.visible = i < left; const an = (i / core.need) * Math.PI * 2 + e * 2.4; m.position.set(Math.cos(an) * 0.95, Math.sin(an * 2) * 0.15, Math.sin(an) * 0.95); m.rotation.y = -an; });
+        segM.opacity = a * 0.9;
+        if (Math.random() < 0.5) FX.emit(g.position.clone(), { count: 1, c1: '#ffd86a', c2: '#ffffff', speed: 1.4, life: 0.35, size: 0.3, drag: 2 });
+        return false;
+      },
+      end() { scene.remove(g); orb.geometry.dispose(); orbM.dispose(); gl.material.dispose(); segs.forEach((m) => m.geometry.dispose()); segM.dispose(); if (t.core === core) t.core = null; },
+    });
+    return core;
+  }
+  // 自分の魔法が魔導王に当たったとき（hitTarget から）: 遠いと払われ、近ければ核を削る。返すのはダメージの倍率
+  function skyHitMul(t, d) {
+    if (t.kind !== 'skylord' || !t.E || !t.E.field) return 1;
+    const far = flatDist(player.pos, t.pos) > SKY_FAR;
+    let k = 1;
+    if (t.stagT > 0) k *= 1.5;
+    if (far) { // 光の腕が払う
+      k *= 0.5;
+      if (!t.farPop || st.time - t.farPop > 0.7) {
+        t.farPop = st.time; popup(t.center.clone().add(new V3(0, t.r + 0.6, 0)), '払われた（遠い）', 'resist');
+        const p = t.center.clone().add(player.pos.clone().setY(t.center.y).sub(t.center).normalize().multiplyScalar(2.4));
+        FX.emit(p, { count: 18, c1: '#9ad8ff', c2: '#ffffff', speed: 5, life: 0.35, size: 0.4, drag: 3 }); FX.ring(p, '#9ad8ff', 0.2, 2.6, 0.3);
+        if (AU.boss) AU.boss('deflect', ap(p));
+      }
+      SKY.deflects = (SKY.deflects || 0) + 1;
+      return k;
+    }
+    const c = t.core;
+    if (c && !c.broken && st.time <= c.until && st.time - (c.lastHit || 0) > 0.12) {
+      c.lastHit = st.time; c.hits++; c.dmg += d * k;
+      FX.emit(c.pos.clone(), { count: 12, c1: '#ffe6a0', c2: '#ffffff', speed: 4, life: 0.3, size: 0.35, drag: 3 });
+      if (AU.impact) AU.impact('ice', 1, ap(c.pos));
+      if (c.dmg >= c.hp || c.hits >= c.need) skyBreak(t, true);
+    }
+    return k;
+  }
+  // 詠唱崩し: 技を止め、魔導王をよろめかせる（砕いた人の画面から 'bcut' で全員へ）
+  function skyBreak(t, mine) {
+    const c = t.core; if (!c || c.broken) return false;
+    c.broken = true; c.cast.dead = true;
+    if (mine) coSend({ t: 'bcut', i: t.id });
+    const at = c.pos.clone();
+    // その技の演出（魔法陣・剣・予告）を、割れるように消す
+    const mine2 = SKY.fx.filter((o) => o.cast === c.cast);
+    mine2.forEach((o) => { const i = SKY.fx.indexOf(o); if (i >= 0) SKY.fx.splice(i, 1); if (o.fizzle) o.fizzle(); o.end(); });
+    shardBurst(at, 46, '#ffe6a0', 12, 0.5, 1.2); FX.flash(at, '#ffffff', 6, 26, 0.3); FX.emit(at, { count: 120, c1: '#ffd86a', c2: '#ffffff', speed: 12, life: 0.8, size: 0.5, drag: 2 });
+    spaceBreak(at, false, 0.12);
+    t.stagT = SKY_STAG; t.holdCast = 0; t.windup = 0;
+    skyGest(t, [[0, 'reel', 'reel', -0.35, -0.3], [0.5, 'reel', 'reel', -0.3, -0.25], [SKY_STAG - 0.6, 'down', 'down', 0.1, -0.1], [SKY_STAG, 'down', 'down']]);
+    if (t.sk) t.sk.cd = Math.max(t.sk.cd, SKY_STAG + 0.4);
+    swarmMode('burst', 0.6);
+    if (AU.boss) AU.boss('break', ap(at));
+    st.shake = Math.max(st.shake, 0.35);
+    if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('詠唱崩し', 'よろめいている間は ダメージ 1.5 倍', true);
+    SKY.breaks = (SKY.breaks || 0) + 1;
+    return true;
+  }
+  // 天の結界（中心 x, z・半径 r。open 秒で壁が立ち、dur 秒のあいだ、輪の外へ出ようとするとはじき返されて dmg）
+  function wardFx(x, z, r, dmg, open, dur) {
+    const y0 = W.heightAt(x, z), H = 7;
+    circleFx(new V3(x, y0 + 0.14, z), UP, r * 2, '#ffd86a', open + dur, { big: true, unfold: true, beats: [0, 0.12, 0.24, 0.36, 0.48, 0.6], spin: 0.08, glow: 0.12 });
+    if (!SKY.wardTex) SKY.wardTex = FX.canvasTex(256, 128, (c, w, h) => {
+      h = h || 128; c.clearRect(0, 0, w, h);
+      const gr = c.createLinearGradient(0, h, 0, 0); gr.addColorStop(0, 'rgba(255,255,255,0.9)'); gr.addColorStop(0.25, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = gr; c.fillRect(0, 0, w, h);
+      c.strokeStyle = 'rgba(255,255,255,0.8)'; c.lineWidth = 2; for (let i = 0; i < 8; i++) { const x0 = (i + 0.5) * (w / 8); c.beginPath(); c.moveTo(x0, h); c.lineTo(x0, h * 0.25); c.stroke(); }
+    });
+    const tex = SKY.wardTex.clone(); tex.needsUpdate = true; tex.wrapS = THREE.RepeatWrapping; tex.repeat.set(Math.round(r * 0.8), 1);
+    const wm = new THREE.MeshBasicMaterial({ map: tex, color: 0xffd86a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(r, r, H, 96, 1, true), wm); wall.position.set(x, y0 + H / 2, z); wall.scale.y = 0.01; scene.add(wall);
+    const ward = { x, z, r, dmg, from: st.time + open, to: st.time + open + dur, inside: null, hitT: 0 };
+    SKY.wards.push(ward);
+    let t = 0, up = false;
+    return skyAdd({
+      upd(dt) {
+        t += dt;
+        const k = Math.min(1, Math.max(0, (t - open + 0.5) / 0.5)), out = Math.min(1, Math.max(0, (open + dur - t) / 0.6));
+        wall.scale.y = Math.max(0.01, k); wall.position.y = y0 + (H * wall.scale.y) / 2; wm.opacity = 0.75 * k * out * (0.85 + 0.15 * Math.sin(t * 6)); tex.offset.x += dt * 0.05;
+        if (!up && t >= open) { up = true; if (AU.boss) AU.boss('ward', ap(new V3(x, y0 + 1, z))); FX.ring(new V3(x, y0 + 0.3, z), '#ffd86a', 0.4, r, 0.5); if (W.fieldMark) W.fieldMark(new V3(x, 0, z), r, 'flat', 0.6); }
+        // 自分の画面の自分について: 開いたときに輪の中にいたら、外へ出られない
+        if (up && D.alive) {
+          const dx = player.pos.x - x, dz = player.pos.z - z, dd = Math.hypot(dx, dz);
+          if (ward.inside == null) ward.inside = dd < r;
+          if (ward.inside && dd > r - 0.7) {
+            const s = (r - 1.2) / (dd || 1); player.pos.x = x + dx * s; player.pos.z = z + dz * s; if (player.iv) player.iv.set(0, 0, 0);
+            if (st.time - ward.hitT > 0.8) { ward.hitT = st.time; const hp = new V3(x + dx / (dd || 1) * r, player.pos.y + 1, z + dz / (dd || 1) * r); hurtPlayer(dmg, hp, RP.ENEMIES.skylord.label); FX.emit(hp, { count: 30, c1: '#ffd86a', c2: '#ffffff', speed: 6, life: 0.4, size: 0.4, drag: 3 }); FX.flash(hp, '#ffd86a', 3, 8, 0.2); if (AU.boss) AU.boss('wardHit', ap(hp)); SKY.wardHits = (SKY.wardHits || 0) + 1; }
+          }
+        }
+        return t >= open + dur;
+      },
+      end() { scene.remove(wall); wall.geometry.dispose(); wm.dispose(); tex.dispose(); const i = SKY.wards.indexOf(ward); if (i >= 0) SKY.wards.splice(i, 1); },
+    });
+  }
+  SKY.wards = [];
+  // 光刃: 手の光の剣（見た目）。fire[] 秒に振り、aims[i] へ三日月の斬撃を飛ばす（vert[i]: 縦の斬撃）
+  function handSwordFx(t, life) {
+    const SM = swordModel('#ffd86a', 2.1), g = SM.g; scene.add(g); g.visible = false;
+    const fA = new V3(), hA = new V3(); let e = 0;
+    return skyAdd({
+      upd(dt) {
+        e += dt; if (!t.alive) return true;
+        if (MG.Monsters && MG.Monsters.armPts && MG.Monsters.armPts(t, 1, fA, hA)) {
+          g.visible = true; g.position.copy(hA); const dir = hA.clone().sub(fA).normalize();
+          g.lookAt(hA.clone().add(dir)); g.position.addScaledVector(dir, -0.25 * 2.1);
+        } else { g.visible = true; MG.Monsters.handPos(t, 1, g.position); g.lookAt(g.position.clone().add(new V3(Math.sin(t.yaw), 0.3, Math.cos(t.yaw)))); }
+        const a = Math.min(1, e / 0.25) * Math.min(1, Math.max(0, (life - e) / 0.3));
+        g.scale.setScalar(2.1 * (0.3 + 0.7 * a)); SM.haloM.opacity = 0.55 * a;
+        if (e < 0.3 && Math.random() < 0.8) FX.emit(g.position.clone(), { count: 3, c1: '#ffd86a', c2: '#ffffff', speed: 2, life: 0.4, size: 0.4, drag: 2 });
+        return e >= life;
+      },
+      end() { scene.remove(g); SM.dispose(); },
+    });
+  }
+  function slashFx(t, aim, vert, dmg, delay) {
+    const SP = 28, W2 = vert ? 0.85 : 3.8, mat = new THREE.MeshBasicMaterial({ color: 0xfff0c0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const geo = new THREE.RingGeometry(3.4, 4.2, 40, 1, -1.15, 2.3); // 三日月（前へふくらむ弧）
+    const m = new THREE.Mesh(geo, mat), g = new THREE.Group(); g.add(m); g.visible = false; scene.add(g);
+    const hand = new V3(); let e = -delay, dir = null, prev = new V3();
+    return skyAdd({
+      upd(dt) {
+        e += dt; if (e < 0) return false;
+        if (!dir) { // 振った瞬間の手から飛び出す
+          MG.Monsters.handPos(t, 1, hand); g.position.copy(hand); g.position.y = Math.max(g.position.y, W.heightAt(hand.x, hand.z) + 1);
+          dir = aim.clone().sub(g.position); if (dir.lengthSq() < 1e-4) dir.set(0, 0, 1); dir.normalize();
+          g.lookAt(g.position.clone().add(dir)); m.position.z = -3.6; // 弧の中心を後ろにずらし、ふくらみが前（飛ぶ向き）に来る
+          if (vert) m.rotation.set(0, -Math.PI / 2, 0); else m.rotation.set(Math.PI / 2, -Math.PI / 2, 0, 'YXZ'); // 縦: 上下に広がる / 横: 左右に広がる
+          g.visible = true; if (AU.boss) AU.boss('slash', ap(g.position), vert ? 1 : 0);
+          FX.emit(g.position.clone(), { count: 30, c1: '#ffd86a', c2: '#ffffff', speed: 6, life: 0.4, size: 0.4, drag: 3 });
+        }
+        prev.copy(g.position); g.position.addScaledVector(dir, SP * dt);
+        mat.opacity = Math.min(1, e / 0.08) * Math.min(1, Math.max(0, (2.4 - e) / 0.4)) * 0.95;
+        if (Math.random() < 0.9) FX.emit(g.position.clone().addScaledVector(new V3(rand(-1, 1), rand(-1, 1), rand(-1, 1)), vert ? 1.2 : 2), { count: 1, c1: '#ffd86a', c2: '#ffffff', speed: 0.5, life: 0.3, size: 0.45, drag: 2 });
+        // 当たり: 自分の胸が、斬撃の面を通り抜けたとき
+        if (dmg && D.alive) {
+          const pc = new V3(player.pos.x, player.pos.y + 1.1, player.pos.z), a0 = pc.clone().sub(prev).dot(dir), a1 = pc.clone().sub(g.position).dot(dir);
+          if (a0 > 0 && a1 <= 0) {
+            const r = pc.clone().sub(g.position), side = new V3(dir.z, 0, -dir.x).normalize(), lat = Math.abs(r.dot(side)), up = r.y;
+            const hit = vert ? lat < W2 && up > -1.6 && up < 3.2 : lat < W2 && Math.abs(up) < 0.75;
+            if (hit) { hurtPlayer(dmg, g.position.clone(), RP.ENEMIES.skylord.label); FX.emit(pc, { count: 30, c1: '#ffd86a', c2: '#ffffff', speed: 6, life: 0.4, size: 0.4, drag: 3 }); SKY.slashHits = (SKY.slashHits || 0) + 1; }
+          }
+        }
+        return e >= 2.4 || g.position.y < W.heightAt(g.position.x, g.position.z) - 1;
+      },
+      end() { scene.remove(g); geo.dispose(); mat.dispose(); },
+    });
+  }
+  // 先読み: 相手の動きを覚えておき、sec 秒後にいそうな場所を返す（受け持ちの画面だけで使う）
+  function skyTrack(S, ppl, dt) {
+    if (!S.trk) S.trk = new Map();
+    const now = st.time;
+    ppl.forEach((q) => {
+      const key = q.pid != null ? q.pid : q; // standing() は毎回新しい入れ物を作るので、人の番号で覚える
+      let o = S.trk.get(key); const c = q.center;
+      if (!o) { o = { x: c.x, z: c.z, vx: 0, vz: 0, t: now }; S.trk.set(key, o); return; }
+      const h = now - o.t; if (h < 0.05) return;
+      const vx = (c.x - o.x) / h, vz = (c.z - o.z) / h, sp = Math.hypot(vx, vz), cap = sp > 14 ? 14 / sp : 1;
+      o.vx += (vx * cap - o.vx) * Math.min(1, h * 4); o.vz += (vz * cap - o.vz) * Math.min(1, h * 4); o.x = c.x; o.z = c.z; o.t = now;
+    });
+    if (S.trk.size > 12) S.trk.forEach((o, k) => { if (!ppl.some((q) => (q.pid != null ? q.pid : q) === k)) S.trk.delete(k); });
+  }
+  function skyLead(S, q, sec) {
+    const o = S.trk && S.trk.get(q.pid != null ? q.pid : q), c = q.center, k = Math.min(sec, 2.2), lim = (W.FIELD_R || 120) - 2;
+    const p = new V3(c.x + (o ? o.vx * k : 0), c.y, c.z + (o ? o.vz * k : 0)), rr = Math.hypot(p.x, p.z);
+    if (rr > lim) { p.x *= lim / rr; p.z *= lim / rr; }
+    return p;
+  }
   // 第61版: 魔導王の身ぶり。keys: [[秒, 左腕, 右腕, 胸の反らし, 見上げ], ...]（腕の形は js/monsters3.js の GPOSE）
   //  魔法陣は、この身ぶりの区切り（腕を上げきる・突き出す）の時刻に開く。どの画面でも同じ表から動く
   const skyGest = (t, keys) => { if (MG.Monsters && MG.Monsters.gesture) MG.Monsters.gesture(t, keys); };
@@ -5634,9 +5853,16 @@
   const skySwing = (t, times, big) => times.forEach((at) => after(at, () => { if (t.alive && AU.boss) AU.boss('swing', ap(t.center), big ? 1 : 0); }));
   // 大きい魔法陣ほど準備が長く、威力が高い（skylordStep の d と、下の発動の時刻）
   //  小: 剣の雨 0.85 秒・星の雨 1.3 秒 / 大: 千陣の門 1.85 秒・剣の檻 1.9 秒・天の環 1.7 秒 / 巨大: 天墜 3.1 秒
-  const SKY_PREP = { swords: 0.85, rain: 1.3, gate: 1.85, cage: 1.9, nova: 1.7, nova2: 2.6, judge: 3.1, rift: 1.45, repel: 0.85 };
+  const SKY_PREP = { swords: 0.85, rain: 1.3, gate: 1.85, cage: 1.9, nova: 1.7, nova2: 2.6, judge: 3.1, rift: 1.45, repel: 0.85, ward: 1.2, slash: 0.8 };
   // 技を見せる（受け持ちも、仲間の画面も、ここを通る）。p は受け持ちが決めた位置など
+  // 第63版: 技ごとに印（cast）を付けて出す。大きい魔法陣の技には、ためている間だけ詠唱の核が出る
   function skyRun(t, k, p) {
+    const cast = { k, dead: false }; let r = false;
+    SKY.cast = cast; try { r = skyRun0(t, k, p); } finally { SKY.cast = null; }
+    if (r && SKY_BIG[k] && t.alive) { SKY.cast = cast; try { skyCore(t, k, cast, k === 'judge' ? 2.75 : SKY_PREP[k]); } finally { SKY.cast = null; } }
+    return r;
+  }
+  function skyRun0(t, k, p) {
     if (!t || !t.alive || !p || typeof p !== 'object') return false;
     const d = clamp(p.d, 0, 3000), FR = (W.FIELD_R || 120) + 10, hL = skyHand(t, 0), hR = skyHand(t, 1);
     t.castNext = k !== 'repel' && k !== 'blink'; t.windup = Math.max(t.windup, 0.7);
@@ -5710,6 +5936,29 @@
       ]);
       p.s.slice(0, 4).forEach((s) => { if (!Array.isArray(s)) return; judgeFx(clamp(s[0], -FR, FR), clamp(s[1], -FR, FR), d, SKY_PREP.judge, hL, hR); });
       AU.cast('light'); if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('天墜', '赤い輪の外へ逃げろ', true);
+      return true;
+    }
+    if (k === 'ward' && Array.isArray(p.s)) {
+      // 第63版 天の結界: 両腕を大きく広げてから振り下ろすと、相手のまわりに光の壁が立つ
+      const T0 = SKY_PREP.ward, dur = clamp(+p.t || 10, 3, 16), r = clamp(+p.r || 20, 8, 30);
+      skyGest(t, [[0, 'cross', 'cross'], [0.5, 'wide', 'wide', 0.12, 0.2], [T0 - 0.15, 'wide', 'wide', 0.15, 0.2], [T0, 'down', 'down', -0.1, -0.05], [T0 + 0.5, 'down', 'down']]);
+      t.holdCast = T0; skySwing(t, [T0 - 0.12], true);
+      p.s.slice(0, 4).forEach((s) => { if (!Array.isArray(s)) return; wardFx(clamp(s[0], -FR, FR), clamp(s[1], -FR, FR), r, d, T0, dur); });
+      AU.cast('light'); if (MG.UI && MG.UI.bossTitle) MG.UI.bossTitle('天の結界', '光の壁の外へは出られない', true);
+      return true;
+    }
+    if (k === 'slash' && Array.isArray(p.a)) {
+      // 第63版 光刃: 右手に光の剣を出し、振るたびに三日月の斬撃が飛ぶ（横振り＝跳んでよける / 縦振り＝横へよける）
+      const n = Math.min(3, p.a.length), keys = [[0, null, 'high', 0.05, 0.05]], fire = [];
+      if (!n) return false;
+      for (let i = 0; i < n; i++) {
+        const v = !!(Array.isArray(p.v) && p.v[i]), b = SKY_PREP.slash + i * 0.6; fire.push(b);
+        if (v) keys.push([b - 0.3, null, 'up', 0.15, 0.15], [b, null, 'down', -0.1, 0]); else keys.push([b - 0.3, null, 'cross', 0.05, 0.05], [b, null, 'side', 0, 0]);
+      }
+      keys.push([fire[n - 1] + 0.45, null, 'sword']);
+      skyGest(t, keys); t.holdCast = fire[n - 1];
+      handSwordFx(t, fire[n - 1] + 0.6);
+      p.a.slice(0, n).forEach((a, i) => { const q = vec(a); if (q) slashFx(t, q, !!(Array.isArray(p.v) && p.v[i]), d, fire[i] - 0.05); });
       return true;
     }
     if (k === 'blink') { blinkFx(clamp(p.x0, -FR, FR), clamp(p.y, -2, 30), clamp(p.z0, -FR, FR), clamp(p.x1, -FR, FR), clamp(p.z1, -FR, FR)); return true; }
@@ -5846,8 +6095,10 @@
   // --- 大技の時間割: [[秒, 名前, 処理], ...]。ため → 静止 → 着弾 → 余韻 → 戻す。群れ・光の地図・灯籠・腕と視線を、ここでまとめて動かす
   const TL = { log: [] };
   function skyTimeline(t, name, beats) {
+    const cast = SKY.cast; // 第63版: 詠唱崩しで止まった技の続きは動かさない
     beats.forEach(([at, beat, fn]) => after(at, () => {
       if (W.stage !== 'field' || !D.on || (name !== 'victory' && !t.alive)) return;
+      if (cast && cast.dead) { if (beat !== '戻す') return; }
       TL.log.push(name + ':' + beat); if (TL.log.length > 60) TL.log.shift();
       fn();
     }));
@@ -5900,6 +6151,8 @@
     let speed = 0;
     t.windup = Math.max(0, t.windup - dt);
     S.blinkCd = Math.max(0, (S.blinkCd || 0) - dt); S.judgeT = Math.max(0, (S.judgeT == null ? 8 : S.judgeT) - dt);
+    S.wardT = Math.max(0, (S.wardT == null ? 6 : S.wardT) - dt); skyTrack(S, ppl, dt); // 第63版: 相手の動きを覚える（先読み）
+    S.farT = ppl.some((q) => q.player && flatDist(q.center, t.pos) > 22) ? (S.farT || 0) + dt : Math.max(0, (S.farT || 0) - dt * 2); // 離れて戦っている時間
     const baseY = E.flyY + (t.skPh === 3 ? 1.6 : 0) + Math.sin(st.time * 1.1 + t.phase) * 0.35;
     if (S.intro > 0) { // 登場: 空から降りてくる
       S.intro -= dt; t.pos.y += (baseY - t.pos.y) * Math.min(1, dt * 1.4);
@@ -5914,7 +6167,7 @@
       const to = new V3(goal.x - t.pos.x, 0, goal.z - t.pos.z), L = to.length() || 1; to.multiplyScalar(1 / L);
       const want = L > 20 ? 1 : L < 13 ? -1 : 0, side = new V3(-to.z, 0, to.x).multiplyScalar(S.strafe * 0.8);
       const mv = to.clone().multiplyScalar(want).add(side); const ml = mv.length();
-      if (ml > 0.01 && t.skInv <= 0.5) { const v = E.speed * slow * (t.skPh === 3 ? 1.3 : t.skPh === 2 ? 1.15 : 1); t.pos.addScaledVector(mv.multiplyScalar(1 / ml), v * dt); speed = v; }
+      if (ml > 0.01 && t.skInv <= 0.5 && !(t.stagT > 0)) { const v = E.speed * slow * (t.skPh === 3 ? 1.3 : t.skPh === 2 ? 1.15 : 1); t.pos.addScaledVector(mv.multiplyScalar(1 / ml), v * dt); speed = v; }
       const lim = (W.FIELD_R || 120) - 8, rr = Math.hypot(t.pos.x, t.pos.z); if (rr > lim) { t.pos.x *= lim / rr; t.pos.z *= lim / rr; }
       W.pushOut(t.pos, t.r * 0.8);
       let dy = Math.atan2(to.x, to.z) - t.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); t.yaw += Math.sign(dy) * Math.min(Math.abs(dy), dt * 3.5);
@@ -5931,12 +6184,14 @@
           if (t.skPh >= 2) pool.push(['rain', 4], ['cage', 4], ['rift', 4]);
           if (t.skPh >= 2 && S.blinkCd <= 0) pool.push(['blink', 1.5]);
           if (t.skPh >= 3) { pool.push(['nova', 3], ['gate', 2]); if (S.judgeT <= 0) pool.push(['judge', 5]); }
+          pool.push(['slash', 3.5]); // 第63版: 光刃
+          if (S.wardT <= 0 && pl.length) pool.push(['ward', S.farT > 3 ? 12 : 1.5]); // 第63版: 離れて戦っていると、天の結界を張りやすい
           let sum = pool.reduce((a, q) => a + q[1], 0), x = Math.random() * sum; k = pool[0][0];
           for (const q of pool) { x -= q[1]; if (x <= 0) { k = q[0]; break; } }
           if (k === S.last && k !== 'swords' && Math.random() < 0.6) k = 'swords'; // 同じ技ばかり続けない
         }
         S.last = k;
-        const tgt = (i) => (pl.length ? pl[i % pl.length] : foe).center;
+        const tq = (i) => (pl.length ? pl[i % pl.length] : foe), tgt = (i) => tq(i).center;
         if (k === 'orbs') { enemyAttack(t, foe, true); S.cd = 1.0; }
         else {
           if (k === 'swords') {
@@ -5944,7 +6199,7 @@
             for (let i = 0; i < n; i++) {
               const ang = t.yaw + Math.PI + (i - (n - 1) / 2) * (2.6 / n), back = new V3(Math.sin(ang), 0, Math.cos(ang));
               c.push(arr(new V3(t.pos.x + back.x * 3.4, t.pos.y + 3.6 + Math.abs(i - (n - 1) / 2) * 0.45 + (i % 2) * 1.0, t.pos.z + back.z * 3.4)));
-              const qc = tgt(i); a.push(arr(new V3(qc.x + rand(-1.2, 1.2), qc.y - 0.2, qc.z + rand(-1.2, 1.2))));
+              const q0 = tq(i), qc = i % 2 ? skyLead(S, q0, SKY_PREP.swords + i * 0.1 + flatDist(q0.center, t.pos) / 34) : q0.center; a.push(arr(new V3(qc.x + rand(-1.2, 1.2), qc.y - 0.2, qc.z + rand(-1.2, 1.2)))); // 第63版: 1 本おきに、走る先をねらう
             }
             Object.assign(P, { c, a, d: Math.round(dmg * 0.6), w: 0.1 }); S.cd = 1.6;
           } else if (k === 'gate') {
@@ -5952,12 +6207,12 @@
             for (let i = 0; i < n; i++) {
               const ang = t.yaw + Math.PI + (i / (n - 1) - 0.5) * 3.6, R = 7 + (i % 3) * 2.6, back = new V3(Math.sin(ang), 0, Math.cos(ang));
               c.push(arr(new V3(t.pos.x + back.x * R, t.pos.y + 4.5 + (i % 4) * 2.4, t.pos.z + back.z * R)));
-              const qc = tgt(i); a.push(arr(new V3(qc.x + rand(-2.2, 2.2), qc.y - 0.3, qc.z + rand(-2.2, 2.2))));
+              const q0 = tq(i), qc = i % 3 === 1 ? skyLead(S, q0, SKY_PREP.gate + i * 0.07 + flatDist(q0.center, t.pos) / 40) : q0.center; a.push(arr(new V3(qc.x + rand(-2.2, 2.2), qc.y - 0.3, qc.z + rand(-2.2, 2.2))));
             }
             const back = new V3(Math.sin(t.yaw + Math.PI), 0, Math.cos(t.yaw + Math.PI));
             Object.assign(P, { c, a, g: arr(new V3(t.pos.x + back.x * 5, t.pos.y + 8, t.pos.z + back.z * 5)), d: Math.round(dmg * 0.5), w: 0.07 }); S.cd = 3.4; // 第61版: 大きい魔法陣は準備が長いぶん強い（0.42 → 0.5）
           } else if (k === 'rain') {
-            const s = []; pl.forEach((q) => { s.push([+(q.center.x).toFixed(2), +(q.center.z).toFixed(2)]); for (let i = 0; i < (t.skPh === 3 ? 5 : 4); i++) { const an = rand(0, Math.PI * 2), r = rand(2.5, 8); s.push([+(q.center.x + Math.cos(an) * r).toFixed(2), +(q.center.z + Math.sin(an) * r).toFixed(2)]); } });
+            const s = []; pl.forEach((q) => { const lp = skyLead(S, q, SKY_PREP.rain); s.push([+lp.x.toFixed(2), +lp.z.toFixed(2)], [+(q.center.x).toFixed(2), +(q.center.z).toFixed(2)]); for (let i = 0; i < (t.skPh === 3 ? 4 : 3); i++) { const an = rand(0, Math.PI * 2), r = rand(2.5, 7); s.push([+(lp.x + Math.cos(an) * r).toFixed(2), +(lp.z + Math.sin(an) * r).toFixed(2)]); } }); // 第63版: 走る先と、いまの場所の両方に落とす
             Object.assign(P, { s: s.slice(0, 24), d: Math.round(dmg * 1.0) }); S.cd = 1.9;
           } else if (k === 'cage') {
             Object.assign(P, { s: pl.slice(0, 4).map((q) => arr(q.center)), d: Math.round(dmg * 0.65) }); S.cd = 2.6; // 第61版: 0.5 → 0.65
@@ -5971,6 +6226,12 @@
             let x1 = goal.x + Math.cos(an) * R, z1 = goal.z + Math.sin(an) * R; const r1 = Math.hypot(x1, z1); if (r1 > lim2) { x1 *= lim2 / r1; z1 *= lim2 / r1; }
             Object.assign(P, { x0: +t.pos.x.toFixed(2), z0: +t.pos.z.toFixed(2), y: +t.pos.y.toFixed(2), x1: +x1.toFixed(2), z1: +z1.toFixed(2) });
             t.pos.x = x1; t.pos.z = z1; S.cd = 1.0; S.blinkCd = t.skPh === 3 ? 3 : 5;
+          } else if (k === 'ward') {
+            Object.assign(P, { s: pl.slice(0, 4).map((q) => [+(q.center.x).toFixed(2), +(q.center.z).toFixed(2)]), r: 20, t: t.skPh === 3 ? 12 : 10, d: Math.round(dmg * 0.45) }); S.cd = 2.0; S.wardT = 24; S.farT = 0;
+          } else if (k === 'slash') {
+            const n = t.skPh, a = [], v = [];
+            for (let i = 0; i < n; i++) { const q0 = tq(i), fire = SKY_PREP.slash + i * 0.6, lp = skyLead(S, q0, fire + flatDist(q0.center, t.pos) / 28); a.push(arr(new V3(lp.x, q0.center.y, lp.z))); v.push(i % 2); }
+            Object.assign(P, { a, v, d: Math.round(dmg * 0.75) }); S.cd = SKY_PREP.slash + n * 0.6 + 0.6;
           } else if (k === 'repel') { Object.assign(P, { x: +t.pos.x.toFixed(2), z: +t.pos.z.toFixed(2), r: 9, d: Math.round(dmg * 1.0) }); S.cd = 1.3; }
           else if (k === 'nova') { Object.assign(P, { x: +t.pos.x.toFixed(2), z: +t.pos.z.toFixed(2), d: Math.round(dmg * 1.4), k: 2 }); S.cd = 3.2; } // 第61版: 1.1 → 1.4
           skyRun(t, k, P);
@@ -6552,6 +6813,11 @@
         if (!t || !t.E.field || SKY.fx.length > 900) return false;
         return skyRun(t, String(m.k || ''), m.p);
       }
+      case 'bcut': { // 第63版: 仲間が詠唱の核を砕いた（こちらでも技を止めて、よろめかせる）
+        const t = en();
+        if (!t || t.kind !== 'skylord' || !t.core) return false;
+        return skyBreak(t, false);
+      }
       case 'snap': {
         if (!bySim || !Array.isArray(m.e) || !(+m.q > CO.lastSeq)) return false;
         CO.lastSeq = +m.q;
@@ -6665,6 +6931,8 @@
       else if (k === 'cage') P2.s = [arr(pc)];
       else if (k === 'rift') P2.l = [[px - 15, pz, px + 15, pz]];
       else if (k === 'blink') Object.assign(P2, { x0: t.pos.x, z0: t.pos.z, y: t.pos.y, x1: px + 14, z1: pz });
+      else if (k === 'ward') Object.assign(P2, { s: [[px, pz]], r: 20, t: 10 });
+      else if (k === 'slash') Object.assign(P2, { a: [arr(pc), arr(pc), arr(pc)], v: [0, 1, 0] });
       else { P2.x = t.pos.x; P2.z = t.pos.z; P2.r = 8; }
       return skyRun(t, k, P2); },
     lanterns: () => { const L = W.lanterns ? W.lanterns() : []; return { n: L.length, lit: L.filter((q) => q.lit).length, chains: LAN.chains, list: L.map((q) => [Math.round(q.x * 10) / 10, Math.round(q.z * 10) / 10, q.lit ? 1 : 0]) }; },
@@ -6680,6 +6948,10 @@
     gest: () => { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); return t && t.gest ? { e: +t.gest.e.toFixed(2), n: t.gest.keys.length, end: t.gest.keys[t.gest.keys.length - 1][0], w: t.gestS ? +t.gestS.w.toFixed(2) : 0 } : null; },
     hands: () => { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t) return null; const a = MG.Monsters.handPos(t, 0, new V3()), b = MG.Monsters.handPos(t, 1, new V3()); return { L: [a.x - t.pos.x, a.y - t.pos.y, a.z - t.pos.z].map((v) => +v.toFixed(2)), R: [b.x - t.pos.x, b.y - t.pos.y, b.z - t.pos.z].map((v) => +v.toFixed(2)) }; },
     skyPrep: () => Object.assign({}, SKY_PREP),
+    skyCore: () => { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); const c = t && t.core; return { core: c ? { k: c.k, hp: c.hp, dmg: Math.round(c.dmg), hits: c.hits, need: c.need, broken: c.broken, left: +(c.until - st.time).toFixed(2) } : null, stag: t ? +Math.max(0, t.stagT || 0).toFixed(2) : 0, breaks: SKY.breaks || 0, deflects: SKY.deflects || 0, wards: SKY.wards.length, wardHits: SKY.wardHits || 0, slashHits: SKY.slashHits || 0 }; }, // 第63版
+    skyBreakNow: () => { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); return t ? skyBreak(t, true) : false; },
+    hitBoss: (d) => { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); return t ? hitTarget(t, d, { element: 'fire' }, { noCrit: true, noStatus: true }) : -1; }, // 第63版: 自分の魔法が当たったことにする
+    bossTrack: () => { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t || !t.sk || !t.sk.trk) return null; const o = [...t.sk.trk.values()][0]; return o ? { vx: +o.vx.toFixed(2), vz: +o.vz.toFixed(2) } : null; },
     skyHold(on) { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t || !t.sk) return false; t.sk.hold = !!on; return true; }, // 動作確認用: ボスが自分で技を出さないようにする
     bossHp(r) { const t = targets.find((q) => q.isEnemy && q.alive && q.kind === 'skylord'); if (!t) return false; t.skInv = 0; t.hp = Math.max(1, Math.round(t.maxHp * r)); drawBar(t); return true; },
     scene: () => scene, // 動作確認用（第30版）
